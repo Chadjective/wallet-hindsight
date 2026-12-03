@@ -18,6 +18,7 @@
   <a class="av-brand" href="#/"><span class="av-wordmark">AVOID.NET</span><span class="av-slash">/</span><span class="av-product">WALLET HINDSIGHT</span></a>
   <nav class="av-nav" aria-label="Sections">
     <a href="#/" data-route="home">Look back</a>
+    <a href="#/clear" data-route="clear">Clear dead tokens</a>
     <a href="#/how" data-route="how">How it works</a>
   </nav>
   <button class="av-theme-toggle" data-theme-toggle aria-label="Switch light or dark" title="Light / dark">
@@ -46,6 +47,17 @@
 
   <section data-view="trade" hidden>
     <div id="trade-body"></div>
+  </section>
+
+  <section data-view="clear" hidden>
+    <h1>Clear dead tokens</h1>
+    <p class="lede" style="margin-left:0">Every token account in a Solana wallet holds a small SOL deposit (rent). Accounts left holding worthless tokens can be closed to get that deposit back.</p>
+    <div class="av-callout critical burn-warning">
+      <p class="burn-big">Burning is permanent.</p>
+      <p class="prose">The tokens in the accounts you tick are destroyed and the accounts are closed. This cannot be undone. Only accounts whose whole balance is worth under $0.01 (by CoinGecko's price) are offered, and anything without a price is left alone.</p>
+      <p class="prose">The transaction holds only "burn" and "close account" instructions from Solana's token programs, for your own accounts. The deposit goes back to your own wallet. Nothing is sent to us or anyone else, and there is no fee to us; Solana charges its usual network fee. Hindsight shows you a simulation first, and Phantom asks you to approve.</p>
+    </div>
+    <div id="clear-body"><button id="clear-connect" class="av-btn primary" type="button">Connect Phantom to see your accounts</button></div>
   </section>
 
   <section data-view="how" hidden>

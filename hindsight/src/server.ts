@@ -20,6 +20,7 @@ import { clients, settings } from "./settings.js";
 import { HttpError } from "../../engine/src/http.js";
 import type { Receipt, Sourced } from "../../engine/src/receipts.js";
 import { sweepDiskCache, WALLET, DEMO_WALLET } from "./housekeeping.js";
+import { BadInput, DEFAULT_RPC, RpcError, latestBlockhash, pricesFor, rpcClient, simulate, tokenAccounts } from "./dust.js";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../web/", import.meta.url));
 const RESULT_TTL_MS = 60 * 60_000;
@@ -27,12 +28,18 @@ const ERROR_TTL_MS = 2 * 60_000;
 const PER_IP_PER_HOUR = 10;
 const MAX_RUNNING = 4;
 const CHARTS_PER_IP_PER_HOUR = 120;
+/** Clear-dead-tokens requests (accounts, blockhash, simulate) per visitor per hour. */
+const DUST_PER_IP_PER_HOUR = 120;
+const MAX_BODY = 32_768;
 /** Pages of daily candles read per chart (about six months each). */
 const CHART_PAGES = 6;
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const s = settings();
 const c = clients();
+// Solana RPC for "Clear dead tokens" (read, blockhash, simulate). The URL may hold a provider key: never logged.
+const rpc = rpcClient(process.env.SOLANA_RPC_URL || DEFAULT_RPC);
+const dustAllowed = limiter(DUST_PER_IP_PER_HOUR);
 
 // ---- Analyses in memory only ----
 type Job =
@@ -76,6 +83,43 @@ function limiter(perHour: number) {
 }
 const allowed = limiter(PER_IP_PER_HOUR);
 const chartAllowed = limiter(CHARTS_PER_IP_PER_HOUR);
+
+async function readJson(req: IncomingMessage): Promise<any> {
+  let size = 0;
+  const parts: Buffer[] = [];
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new BadInput("request too large");
+    parts.push(chunk as Buffer);
+  }
+  try { return JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"); } catch { throw new BadInput("not JSON"); }
+}
+
+/** POST /api/dust/*: the wallet travels in the body, never in a URL, and is not logged. */
+async function handleDust(p: string, req: IncomingMessage, res: ServerResponse) {
+  if (!dustAllowed(clientIp(req))) return send(res, 429, { error: "Too many requests this hour. Try again later." });
+  try {
+    const body = await readJson(req);
+    const owner = typeof body.owner === "string" ? body.owner.trim() : "";
+    if (p === "/api/dust/blockhash") return send(res, 200, await latestBlockhash(rpc));
+    if (!WALLET.test(owner)) return send(res, 400, { error: "That does not look like a Solana wallet address." });
+    if (p === "/api/dust/accounts") {
+      const accounts = await tokenAccounts(rpc, owner);
+      const held = accounts.filter((a) => a.amount !== "0" && !a.isNative).map((a) => a.mint);
+      const { prices, receipts, notPriced } = await pricesFor(c.cgWallet, held);
+      return send(res, 200, { accounts, prices, receipts, notPriced, readAt: new Date().toISOString() });
+    }
+    if (p === "/api/dust/simulate") {
+      if (typeof body.tx !== "string" || body.tx.length > 2000 || !Array.isArray(body.accounts) || body.accounts.length > 64) return send(res, 400, { error: "Bad simulation request." });
+      return send(res, 200, await simulate(rpc, owner, body.tx, body.accounts));
+    }
+    return send(res, 404, { error: "Not found" });
+  } catch (err) {
+    if (err instanceof BadInput) return send(res, 400, { error: `Refused: ${err.message}` });
+    console.error("dust request failed:", err instanceof HttpError ? `HTTP ${err.status}` : err instanceof Error ? err.name : "unknown");
+    return send(res, 502, { error: err instanceof RpcError ? "The Solana network node did not answer. Try again shortly." : "A data source did not answer. Try again shortly." });
+  }
+}
 const clientIp = (req: IncomingMessage) => String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "?").split(",")[0]!.trim();
 
 // ---- HTTP ----
@@ -97,6 +141,7 @@ function serveStatic(path: string, res: ServerResponse) {
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", "http://local");
   const p = url.pathname;
+  if (req.method === "POST" && p.startsWith("/api/dust/")) return handleDust(p, req, res);
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "GET only" });
 
   if (p === "/api/health") {

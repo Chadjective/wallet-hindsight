@@ -1,4 +1,5 @@
 // Wallet Hindsight web client. No framework, no build step.
+import { initClear } from "./clear.js";
 import { tradeFacts, chartWindow, closesFromOhlcv, priceScale, priceText, addDays, BEFORE_DAYS, AFTER_DAYS } from "./trade.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -553,7 +554,7 @@ let prevView = "home";
 function route() {
   const [path, query] = location.hash.replace(/^#/, "").split("?");
   const trade = path.match(/^\/trade\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
-  const view = path === "/how" ? "how" : trade ? "trade" : "home";
+  const view = path === "/how" ? "how" : path === "/clear" ? "clear" : trade ? "trade" : "home";
   if (prevView === "home" && view !== "home") reportScroll = window.scrollY;
   document.querySelectorAll("[data-view]").forEach((s) => (s.hidden = s.dataset.view !== view));
   document.querySelectorAll(".av-nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
@@ -573,5 +574,6 @@ fetch("/api/health").then((r) => r.json()).then((h) => {
   DEMO = h.demoWallet && WALLET.test(h.demoWallet) ? h.demoWallet : null;
   if (DEMO) { $("#demo").setAttribute("href", `#/?wallet=${DEMO}`); $("#demo-wrap").hidden = false; }
 }).catch(() => {});
+initClear();
 window.addEventListener("hashchange", route);
 route();
