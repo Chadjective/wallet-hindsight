@@ -358,6 +358,10 @@ async function renderHow() {
   <p>Thresholds and their measured rates come from <a href="https://long-tail-ledger-production.up.railway.app/">Long Tail Ledger</a>'s study, the same file Sentinel uses. Also shown: the price against SOL 7 and 30 days after the purchase, and to today. Facts known only from today's data (top-10 share, mint or freeze authority, developer share) are labelled <span class="av-tag info">today</span> and never counted as signs that were there when you bought. The repeated-signs summary counts dated signs only.</p>
   <h2>Against simply holding SOL</h2>
   <p>For the ${n("positions")} positions with the most money put in: each buy's USD instead buys SOL at that date's daily SOL price; each time the wallet sold a share of its tokens, the SOL side sells the same share on the same date; what is left is valued today. Sales of tokens that arrived by transfer count only for the part covered by the wallet's own buys, on both sides. Trades CoinGecko marks as anomalous are left out, and positions where not every trade was found are kept out of the totals.</p>
+  <h2>Trade chart</h2>
+  <p>Tap a token in the report to see its daily price over the time you held it, from CoinGecko's on-chain daily candles (or those of the pool where you first bought, when the token's own history starts later). The dashed line is your average buy price from CoinGecko's profit and loss. Red marks are the dated signs that were visible on the day you bought, placed on the last day of the data each one uses. The chart reuses the report already open in your tab, so your wallet is not put in the address bar.</p>
+  <h2>Clear dead tokens</h2>
+  <p>Each token account holds a small SOL deposit. With Phantom connected, Hindsight lists accounts whose whole balance is worth under $0.01 by CoinGecko's price (empty accounts count as $0); tokens without a price are shown as "value unknown, not included" and never offered. You tick the ones to clear. The page builds a transaction with only "burn" and "close account" instructions from Solana's token programs, for your own accounts, with the deposit going back to your wallet: nothing goes to us or anyone else, and there is no fee to us. It checks the transaction, simulates it on the Solana network and shows how much SOL comes back before Phantom asks you to approve. <b>Burning is permanent.</b></p>
   <h2>Reading trades</h2>
   <p>CoinGecko returns a wallet's trades at most 30 days at a time. Hindsight reads forward month by month from just before the token's first daily price and stops as soon as it has what it needs: the first buy for a loss, or every buy and sell for a SOL comparison. Caps: ${n("windowsPerToken")} months per token, ${n("pagesPerWindow")} pages of 300 trades per month, ${n("tradeCalls")} trade requests per analysis; a token with no trades in its first ${n("emptyWindowsToGiveUp")} months is read again from two months before the wallet's earliest buy found elsewhere.</p>
   <h2>Cost and speed</h2>
@@ -369,10 +373,11 @@ async function renderHow() {
     <li><code>/onchain/networks/solana/tokens/{token}/info</code> · <code>…/holders_chart</code> · <code>…/ohlcv/day</code></li>
     <li><code>/onchain/networks/solana/pools/{pool}/liquidity_events</code></li>
     <li><code>/coins/{id}/market_chart</code> (listed tokens and SOL)</li>
+    <li><code>/onchain/networks/solana/pools/{pool}/ohlcv/day</code> (trade chart) · <code>/onchain/simple/networks/solana/token_price/{tokens}</code> (clear dead tokens)</li>
   </ul>
   <p>AVOID.NET: <code>/api/v1/lookup</code>, <code>/api/v1/investigations/{slug}</code>.</p>
   <h2>Limits and privacy</h2>
-  <p>Solana only, and only what CoinGecko indexes. Fees are not counted. It describes what happened; it is not a prediction and not financial advice. Wallets you look up are not written to disk or logs; a report stays in server memory for an hour, then it is dropped. The API key stays on the server. Connecting Phantom only reads your public address.</p>
+  <p>Solana only, and only what CoinGecko indexes. Fees are not counted. It describes what happened; it is not a prediction and not financial advice. Wallets you look up are not written to disk or logs; a report stays in server memory for an hour, then it is dropped. The API key stays on the server. Connecting Phantom for a report only reads your public address; only Clear dead tokens asks for a signature, after a simulation.</p>
   <p>Source: <a href="https://github.com/chadjective/wallet-hindsight">github.com/chadjective/wallet-hindsight</a> (MIT).</p>`;
   el.dataset.done = "1";
 }

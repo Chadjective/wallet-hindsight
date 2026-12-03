@@ -10,6 +10,8 @@ Paste a Solana wallet, or connect Phantom read-only. Wallet Hindsight reads the 
 4. **Your current tokens**, each with a link to its [AVOID Sentinel](https://avoid-sentinel-production.up.railway.app/) brief, and one button to watch them all in Sentinel.
 5. **Against simply holding SOL** (secondary): what the biggest trades came to, next to the same money put into SOL on the same days.
 6. **A share card**: a downloadable PNG with the summary line and totals rounded to a range. It never shows the address or exact amounts.
+7. **A trade chart for each token** (tap a token): the daily price over the holding window from CoinGecko's on-chain daily candles, your average buy price as a dashed line, the holding window shaded, and the dated warning signs marked in red on their dates.
+8. **Clear dead tokens** (Phantom): burn and close token accounts worth under $0.01 to get their SOL deposits back, after a simulation. See below.
 
 Every figure carries a numbered receipt: the request, when it was made, and the SHA-256 of the exact response.
 
@@ -17,7 +19,7 @@ It is part of the AVOID.NET family of entries for CoinGecko's Long Tail hackatho
 
 ## Why it matters (Consumer track)
 
-Most people who trade meme tokens remember the wins. Hindsight starts with the losses and asks a fair question: *what could have been seen on the day you bought?* It does not ask what is known now. Every sign is dated, so a later crash never gets presented as something that was visible earlier. The wording describes; it does not blame: "This sign was visible on the day you bought." There is nothing to install and nothing to sign, because a wallet address is public and the page only reads it.
+Most people who trade meme tokens remember the wins. Hindsight starts with the losses and asks a fair question: *what could have been seen on the day you bought?* It does not ask what is known now. Every sign is dated, so a later crash never gets presented as something that was visible earlier. The wording describes; it does not blame: "This sign was visible on the day you bought." There is nothing to install and, for the report, nothing to sign, because a wallet address is public and the page only reads it. The one optional action, clearing dead tokens, shows a simulation before Phantom asks for approval.
 
 ## The example wallet
 
@@ -34,15 +36,21 @@ The site offers a one-click example only when `HINDSIGHT_DEMO_WALLET` is set, an
 | `GET /onchain/networks/solana/tokens/{token}/holders_chart` | Holder counts before the purchase |
 | `GET /onchain/networks/solana/pools/{pool}/liquidity_events` | Liquidity added and removed in the month before the purchase |
 | `GET /coins/{id}/market_chart?days=max&interval=daily` | Daily prices of listed tokens, and of SOL |
-| `GET /onchain/networks/solana/tokens/{token}/ohlcv/day` | Daily closes of tokens that are not listed |
+| `GET /onchain/networks/solana/tokens/{token}/ohlcv/day` | Daily closes of tokens that are not listed; the trade chart (paged back with `before_timestamp`) |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/day?token=` | The trade chart, from the pool of the first buy, when the token's own series starts after the purchase |
+| `GET /onchain/simple/networks/solana/token_price/{addresses}` | Clear dead tokens: the price of each token the wallet holds (30 per request, up to 300 tokens) |
 
 From AVOID.NET: `GET /api/v1/lookup?address=` and `GET /api/v1/investigations/{slug}` (public, no key). These give each token's page, its creation date and its exactly dated events.
+
+Clear dead tokens also uses a Solana RPC node (`getTokenAccountsByOwner`, `getLatestBlockhash`, `simulateTransaction`, `getBalance`, `getFeeForMessage`); the public mainnet node unless `SOLANA_RPC_URL` is set.
 
 **Cost of one analysis:**
 - **Profit and loss:** 1 request per PnL page (up to 5).
 - **Holdings and SOL:** 1 for balances and 1 for SOL's prices.
 - **Per token examined:** for each loss and position (up to 10 of each, overlapping), 1 token-info request, 1 price-history request, 1 holders-chart request, up to 4 liquidity-event pages (only for purchases from 24 June 2026), and 1 trades request per 30-day window read.
 - **Caps:** trade reading stops at the first buy for a loss, or once every buy and sell is found for a position. 18 windows per token, 3 pages of trades per window, 150 trade requests per analysis.
+
+**Trade chart:** 1 to 6 OHLCV requests per token (CoinGecko returns about six months of daily candles per request), plus up to 6 for the first-buy pool when needed; cached for an hour. **Clear dead tokens:** 1 price request per 30 tokens held.
 
 Each report shows the requests it made and how long it took. Token data is cached on disk (never more than 24 hours). Wallet requests are never cached. Finished analyses stay in memory for an hour, and each visitor can run 10 analyses an hour.
 
@@ -83,6 +91,21 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
 - **Transferred-in tokens:** sales are matched only up to the wallet's own buys.
 - **Left out:** trades CoinGecko marks as anomalous, and positions where not every trade was found (shown with `*`, outside the totals).
 
+### Trade chart
+
+- **Route:** `#/trade/<token>`. It reuses the report already loaded in the tab, so the wallet never goes in the URL. After a reload the report is gone and the screen asks you to open it again.
+- **Window:** from 30 days before the first buy (further back, up to a year, to include an earlier dated sign) to 14 days after the last trade when everything was sold, otherwise to the latest price. Without a known first buy (only the biggest losses and positions are read in depth) it shows the whole history.
+- **Prices:** daily closes from CoinGecko's on-chain candles for the token, or for the pool of the first buy when the token's own series (which follows its biggest pool today) starts later. Logarithmic scale when prices span more than 8x, said in words under the chart; a table view of every day is one tap away.
+- **Marks:** only signs that were *visible on the day you bought*, placed on the last day of the data they use (AVOID.NET events and pages on their own dates). Red is used for these and nothing else.
+
+### Clear dead tokens
+
+- **What is offered:** token accounts whose whole balance is worth under $0.01 by CoinGecko's on-chain price (balance x price), and empty accounts ($0). Tokens CoinGecko has no price for are listed as "value unknown, not included" and are never offered. Frozen accounts, wrapped SOL, and accounts someone else may close are left out.
+- **The transaction:** built in the browser by `hindsight/web/burn.js` (no extra library). It contains only SPL Token / Token-2022 `BurnChecked` (the checked form of burn, which also confirms the mint's decimals) and `CloseAccount` instructions for the ticked accounts. The wallet signs and pays the network fee; the rent deposit goes back to the wallet. Nothing is transferred to us or anyone else, there are no other instructions, and there is no fee to us. At most 8 accounts per transaction (and under Solana's 1,232-byte limit); more are split, each approved separately.
+- **Checks before signing:** every message is decoded again and checked (one signer, the wallet; token programs only; burn or close only; only ticked accounts; exact burn amounts; rent to the wallet) before it is simulated or shown to Phantom. The server's simulate endpoint repeats the check and refuses anything else.
+- **Simulation first:** the server runs `simulateTransaction` (no signature) and the page shows how much SOL comes back and the network fee. Signing needs a passing simulation and a ticked "I understand burning is permanent". Right before signing, each transaction is rebuilt with a fresh blockhash and simulated again.
+- **Tested:** unit tests for the builder and the check (`hindsight/test/burn.test.ts`). During development the messages were also decoded with `@solana/web3.js` (not a dependency) and simulated on mainnet: all passed. The Phantom call itself (`signAndSendTransaction` with the message) was exercised only with a stand-in, not a real Phantom wallet.
+
 ## Limits
 
 - **Coverage:**
@@ -93,14 +116,16 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
   - Listed: up to 300 tokens.
   - Read: the first 1,500 tokens of a very busy wallet. Wallet-wide totals still come from CoinGecko.
 - **Not counted:** fees and network costs.
-- **No "clear dead tokens" button:** this would need a signed transaction. It was left out on purpose, because Hindsight never asks the wallet to sign anything.
+- **Clear dead tokens** is the only part that asks the wallet to sign, and only after a simulation and an explicit confirmation. Burning is permanent. Token-2022 accounts with extensions that block closing (for example withheld transfer fees) fail the simulation and cannot be signed.
+- **Trade chart:** CoinGecko's daily candles miss moves within a day, and a token's history may start after an old purchase; the chart says so.
 - It describes what happened. It is not a prediction and not financial advice.
 
 ## Privacy
 
 - **Not stored:** wallets people look up are never written to disk or logs. Wallet requests skip the disk cache.
 - **In memory, then dropped:** a finished analysis is kept for one hour. Rate limiting keeps IP addresses for an hour.
-- **Phantom:** connecting only reads the public address. Nothing is signed.
+- **Phantom:** connecting for a report only reads the public address. Only "Clear dead tokens" asks for a signature, for the transaction shown.
+- **Clear dead tokens:** the wallet travels in a POST body (never a URL), is used for the RPC and price requests, and is not logged or stored. Price requests skip the disk cache.
 - **The API key:** used only on the server and never sent to the browser. The tests check this.
 
 ## Run it
@@ -113,11 +138,13 @@ npm run analyze -- <wallet address>   # one analysis in the terminal
 npm test && npm run typecheck
 ```
 
-**Settings:** `PORT`, `COINGECKO_PRO_API_KEY`, `HINDSIGHT_DATA_DIR` (optional; the token cache goes in `<dir>/api`).
+**Settings:** `PORT`, `COINGECKO_PRO_API_KEY`, `HINDSIGHT_DATA_DIR` (optional; the token cache goes in `<dir>/api`), `SOLANA_RPC_URL` (optional; default the public mainnet node; may hold a provider key, never logged).
 
 **HTTP API:**
 - `GET /api/analysis?wallet=<address>` starts an analysis or reports its progress (`202 {status:"running", progress}`), then returns `200 {status:"done", analysis}`.
 - A bad address gets 400, too many analyses get 429, and a busy server gets 503.
+- `GET /api/chart?mint=&from=&to=&pool=` gives a token's daily candles for the trade chart (token data only; 120 an hour per visitor).
+- `POST /api/dust/accounts` `{owner}`, `POST /api/dust/blockhash`, `POST /api/dust/simulate` `{owner, tx, accounts}` serve Clear dead tokens (120 an hour per visitor; the simulate endpoint refuses anything but burn/close).
 - `GET /api/health` gives the limits.
 
 **Code:**
@@ -125,8 +152,8 @@ npm test && npm run typecheck
 - `hindsight/src/dating.ts`: the dated signs and repeated signs. Both are tested in `hindsight/test/`.
 - `analyze.ts`: one analysis.
 - `server.ts`: the HTTP server.
-- `hindsight/web/`: the page.
-- `engine/`: the shared data engine, copied from AVOID Sentinel unchanged (see `engine/VERSION`).
+- `hindsight/web/`: the page. `trade.js` (chart logic) and `burn.js` (transaction builder and check) are pure modules, tested in `hindsight/test/trade.test.ts` and `burn.test.ts`; `hindsight/src/dust.ts` is the server side of Clear dead tokens.
+- `engine/`: the shared data engine, copied from AVOID Sentinel (see `engine/VERSION`). One addition: `CoinGecko.poolOhlcv` for the trade chart.
 
 ## Attribution
 
