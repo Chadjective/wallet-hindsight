@@ -86,23 +86,25 @@ function render(a) {
   }
   let html = "";
 
-  // 1. Headline
+  // 1. Headline, with the one-line summary of what the dated signs found.
+  const datedLosses = a.losses.filter((l) => l.firstBuy);
   html += `<div class="av-card"><p class="av-label">The headline</p><div class="addr">${esc(a.wallet)} · checked ${when(a.asOf)}</div>
     <div class="av-stats" style="margin-top:12px">
       <div class="av-stat"><div class="num ${cls(h.totalUsd)}">${signed(h.totalUsd)}${ref(h.receipts)}</div><div class="cap">Profit and loss on meme tokens</div><div class="sub">${signed(h.realizedUsd)} realized · ${signed(h.unrealizedUsd)} unrealized</div></div>
       <div class="av-stat"><div class="num">${h.tokensTraded.toLocaleString()}</div><div class="cap">Tokens traded</div><div class="sub">${usd(h.putInUsd)} in · ${usd(h.takenOutUsd)} out</div></div>
-      <div class="av-stat"><div class="num">${h.inProfit.toLocaleString()}</div><div class="cap">Ended in profit</div></div>
-      <div class="av-stat"><div class="num">${h.inLoss.toLocaleString()}</div><div class="cap">Ended in a loss</div></div>
+      <div class="av-stat"><div class="num">${h.inProfit.toLocaleString()} / ${h.inLoss.toLocaleString()}</div><div class="cap">Ended in profit / in a loss</div></div>
     </div>
-    <p class="faint prose">Figures are CoinGecko's own, shown as given: realized is profit or loss on sales; unrealized is the change in value of tokens still held, at today's price. SOL, staked SOL and stablecoins are left out${h.excluded.length ? ` (${h.excluded.map((x) => esc(x.symbol || x.address.slice(0, 6))).join(", ")})` : ""}; CoinGecko's wallet-wide figure including them is ${signed((h.walletWide.realizedUsd ?? 0) + (h.walletWide.unrealizedUsd ?? 0))}.${h.partial ? ` This wallet has traded ${h.walletWide.totalTokens?.toLocaleString()} tokens; counts cover the first ${h.tokensRead.toLocaleString()}.` : ""}</p></div>`;
+    ${datedLosses.length ? `<p class="summary-line">${esc(summaryLine(a))}</p>` : ""}
+    <details class="more"><summary>What these figures are</summary><p class="faint prose">Figures are CoinGecko's own, shown as given: realized is profit or loss on sales; unrealized is the change in value of tokens still held, at today's price. SOL, staked SOL and stablecoins are left out${h.excluded.length ? ` (${h.excluded.map((x) => esc(x.symbol || x.address.slice(0, 6))).join(", ")})` : ""}; CoinGecko's wallet-wide figure including them is ${signed((h.walletWide.realizedUsd ?? 0) + (h.walletWide.unrealizedUsd ?? 0))}.${h.partial ? ` This wallet has traded ${h.walletWide.totalTokens?.toLocaleString()} tokens; counts cover the first ${h.tokensRead.toLocaleString()}.` : ""}</p></details></div>`;
 
-  // 2. Per token, losers first
+  // 2. Per token, losers first: one line each, the first few shown.
+  const SHOWN = 8;
   const losers = a.tokens.filter((t) => t.totalUsd < 0), winners = a.tokens.filter((t) => t.totalUsd >= 0);
-  const row = (t) => `<div class="av-row ${t.totalUsd < 0 ? "critical" : "ok"}"><span class="row-main"><span class="row-sym">${tradeLink(a, t.mint, tok(t))}</span> <span class="faint">${esc(t.name || "")}</span></span><span class="row-fig ${cls(t.totalUsd)}">${signed(t.totalUsd)}${ref(t.receipt)}</span><span class="row-sub">${signed(t.realizedUsd)} realized · ${t.unrealizedUsd === null ? "nothing held" : signed(t.unrealizedUsd) + " unrealized"} · ${usd(t.buyUsd)} put in</span></div>`;
-  html += `<div class="av-card"><p class="av-label">Profit and loss per token · losses first</p>`;
+  const row = (t) => `<div class="av-row tight ${t.totalUsd < 0 ? "critical" : "ok"}"><span class="row-main"><span class="row-sym">${tradeLink(a, t.mint, tok(t))}</span> <span class="faint">${t.name && t.name !== t.symbol ? esc(t.name) : ""}</span><span class="row-sub">${signed(t.realizedUsd)} realized · ${t.unrealizedUsd === null ? "nothing held" : signed(t.unrealizedUsd) + " unrealized"} · ${usd(t.buyUsd)} put in</span></span><span class="row-fig ${cls(t.totalUsd)}">${signed(t.totalUsd)}${ref(t.receipt)}</span></div>`;
+  html += `<div class="av-card"><p class="av-label">Profit and loss per token · losses first · tap a token for its chart</p>`;
   if (losers.length) {
-    html += `<div class="av-rows">${losers.slice(0, 15).map(row).join("")}</div>`;
-    if (losers.length > 15) html += `<details class="more"><summary>${losers.length - 15} more losses</summary><div class="av-rows">${losers.slice(15).map(row).join("")}</div></details>`;
+    html += `<div class="av-rows">${losers.slice(0, SHOWN).map(row).join("")}</div>`;
+    if (losers.length > SHOWN) html += `<details class="more"><summary>${losers.length - SHOWN} more losses</summary><div class="av-rows">${losers.slice(SHOWN).map(row).join("")}</div></details>`;
   } else html += `<p class="muted">No token ended in a loss.</p>`;
   if (winners.length) html += `<details class="more"><summary>${winners.length} token${winners.length > 1 ? "s" : ""} ended in profit or even</summary><div class="av-rows">${winners.slice().reverse().map(row).join("")}</div></details>`;
   if (a.tokensListedCapped) html += `<p class="faint">Only the first ${a.tokens.length} tokens are listed.</p>`;
@@ -110,25 +112,31 @@ function render(a) {
 
   // 3. Losses: what was visible on the day you bought
   html += `<div class="av-card"><p class="av-label">Your biggest losses · what was visible on the day you bought</p>`;
-  const dated = a.losses.filter((l) => l.firstBuy);
   if (!a.losses.length) html += `<p class="muted">No losses to look at.</p>`;
   else {
-    html += `<p class="prose muted">The ${a.losses.length} biggest of ${a.lossesTotal} losses, examined in depth. Each sign uses only data dated before the day of the first purchase; a sign without such data is marked "can't check", never counted.</p>`;
-    if (dated.length) {
+    html += `<p class="prose muted">The ${a.losses.length} biggest of ${a.lossesTotal} losses. Each sign uses only data dated before the day of the first purchase; without such data it is "can't check" and never counted.</p>`;
+    if (datedLosses.length) {
       const pats = a.patterns;
-      html += `<div class="av-callout ${pats.some((p) => p.visible > 0) ? "warning" : ""}"><p class="av-label" style="margin:0 0 4px">Repeated signs</p><ul class="pattern-list">${pats.map((p) => `<li class="${p.visible ? "" : "zero"}">${esc(p.sentence)}</li>`).join("")}</ul></div>`;
+      const seen = pats.filter((p) => p.visible > 0);
+      html += `<div class="av-callout ${seen.length ? "warning" : ""}"><p class="av-label" style="margin:0 0 4px">Repeated signs</p>`;
+      if (seen.length) html += `<ul class="pattern-list">${seen.map((p) => `<li>${esc(p.sentence)}</li>`).join("")}</ul>`;
+      const rest = pats.filter((p) => p.visible === 0);
+      if (rest.length) html += `<details class="more"><summary>${seen.length ? `${rest.length} other sign${rest.length > 1 ? "s" : ""}: not seen before any of them` : `No sign was seen before any of them: the ${rest.length} counts`}</summary><ul class="pattern-list">${rest.map((p) => `<li class="zero">${esc(p.sentence)}</li>`).join("")}</ul></details>`;
+      html += `</div>`;
     }
     for (const l of a.losses) html += lossBlock(l, ref, a);
   }
   html += `</div>`;
 
   // 4. Current tokens
+  const holdRow = (x) => `<tr><td>${tok(x)}</td><td class="num">${usd(x.valueUsd)}</td><td><a href="${esc(x.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief</a></td></tr>`;
   html += `<div class="av-card"><p class="av-label">Your current tokens</p>`;
   if (a.holdings.length) {
     html += `<p class="prose muted">Meme tokens this wallet holds now${ref(a.holdingsReceipt)}. Sentinel checks each against today's warning signs.</p>
       <p><a class="av-btn primary" href="${esc(a.watchUrl)}" target="_blank" rel="noopener">Watch my current tokens in Sentinel</a></p>
       <div class="av-table-wrap"><table class="av-table"><thead><tr><th>Token</th><th class="num">Value now</th><th>Today's status</th></tr></thead><tbody>
-      ${a.holdings.map((x) => `<tr><td>${tok(x)}</td><td class="num">${usd(x.valueUsd)}</td><td><a href="${esc(x.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief</a></td></tr>`).join("")}</tbody></table></div>`;
+      ${a.holdings.slice(0, 8).map(holdRow).join("")}</tbody></table></div>
+      ${a.holdings.length > 8 ? `<details class="more"><summary>${a.holdings.length - 8} more current tokens</summary><div class="av-table-wrap"><table class="av-table"><tbody>${a.holdings.slice(8).map(holdRow).join("")}</tbody></table></div></details>` : ""}`;
   } else html += `<p class="muted">This wallet holds no meme tokens now${ref(a.holdingsReceipt)}.</p>`;
   html += `</div>`;
 
@@ -144,23 +152,43 @@ function render(a) {
   return html + receiptsBlock(a);
 }
 
+/** The one-line summary under the headline, built only from the dated-sign counts. */
+function summaryLine(a) {
+  const top = a.patterns.find((p) => p.visible > 0);
+  if (top) return top.sentence;
+  const checks = a.patterns.reduce((s, p) => s + p.checked, 0), all = a.patterns.reduce((s, p) => s + p.losses, 0);
+  const n = a.losses.filter((l) => l.firstBuy).length;
+  return `No dated warning sign was visible on the day you bought, across the ${n} biggest loss${n === 1 ? "" : "es"} with a known purchase day; ${all - checks} of ${all} sign checks could not be made.`;
+}
+
+const SHORT = { holders_falling: "Holder count", price_vs_sol: "Price vs SOL", liquidity_pulled: "Liquidity", avoid_event: "AVOID.NET event", avoid_page: "AVOID.NET page" };
+
 function lossBlock(l, ref, a) {
   let h = `<div class="loss-block"><div class="loss-head"><h3>${tradeLink(a, l.mint, tok(l))}</h3><span class="loss">${signed(l.totalUsd)}${ref(l.pnlReceipt)}</span>`;
   h += l.firstBuy ? `<span class="muted">first bought ${day(l.firstBuy.day)} (${usd(l.firstBuy.usd)})${ref(l.firstBuy.receipt)}</span>` : "";
   if (l.visibleCount) h += `<span class="av-tag warning">${l.visibleCount} sign${l.visibleCount > 1 ? "s" : ""} visible on the day you bought</span>`;
   h += `</div>`;
-  if (l.signs.length) {
-    h += `<ul class="signs">${l.signs.map((s) => `<li><div class="sign-name">${esc(s.label)} ${TAG[s.status]}${ref(s.receipts)}</div><div class="sign-detail">${s.status === "visible" ? "This sign was visible on the day you bought. " : ""}${esc(s.detail)}${s.key === "avoid_event" && l.avoidEvents.length ? `<br>${l.avoidEvents.map((e) => `${esc(e.date)}: ${esc(e.event)}${e.source_url ? ` (<a href="${esc(e.source_url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join("<br>")}` : ""}</div></li>`).join("")}</ul>`;
+  const signLi = (s) => `<li><div class="sign-name">${esc(s.label)} ${TAG[s.status]}${ref(s.receipts)}</div><div class="sign-detail">${s.status === "visible" ? "This sign was visible on the day you bought. " : ""}${esc(s.detail)}${s.key === "avoid_event" && l.avoidEvents.length ? `<br>${l.avoidEvents.map((e) => `${esc(e.date)}: ${esc(e.event)}${e.source_url ? ` (<a href="${esc(e.source_url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join("<br>")}` : ""}</div></li>`;
+  const vis = l.signs.filter((s) => s.status === "visible"), other = l.signs.filter((s) => s.status !== "visible");
+  if (vis.length) h += `<ul class="signs">${vis.map(signLi).join("")}</ul>`;
+  if (other.length) {
+    const names = (st) => other.filter((s) => s.status === st).map((s) => SHORT[s.key] ?? s.label);
+    const ns = names("not_seen"), cc = names("cant_check");
+    h += `<details class="sign-more"><summary>${ns.length ? `<span class="muted">Not seen:</span> ${esc(ns.join(", "))}` : ""}${ns.length && cc.length ? " · " : ""}${cc.length ? `<span class="muted">Can't check:</span> ${esc(cc.join(", "))}` : ""}</summary><ul class="signs">${other.map(signLi).join("")}</ul></details>`;
   }
   if (l.after) {
     const m = (x) => (x ? `<b class="${cls(x.vsSol)}">${pctMove(x.vsSol)}</b>` : "—");
-    h += `<div class="after"><span class="muted">Price against SOL after the purchase${ref(l.priceReceipts)}:</span><span>7 days ${m(l.after.d7)}</span><span>30 days ${m(l.after.d30)}</span><span>to today ${m(l.after.today)}</span></div>`;
+    const none = [l.after.d7, l.after.d30, l.after.today].every((x) => !x || x.vsSol === null);
+    h += none
+      ? `<div class="after"><span class="muted">Price against SOL after the purchase${ref(l.priceReceipts)}:</span><span>— (not enough daily prices)</span></div>`
+      : `<div class="after"><span class="muted">Price against SOL after the purchase${ref(l.priceReceipts)}:</span><span>7 days ${m(l.after.d7)}</span><span>30 days ${m(l.after.d30)}</span><span>to today ${m(l.after.today)}</span></div>`;
   }
-  if (l.today.length) h += `<div class="today-box"><span class="av-tag info">today</span> <span class="faint">Known from today's data only, not counted as a sign at purchase${ref(l.today.map((t) => t.receipt))}</span><ul>${l.today.map((t) => `<li>${esc(t.text)}</li>`).join("")}</ul></div>`;
+  if (l.today.length) h += `<p class="today-line"><span class="av-tag info">today</span> ${l.today.map((t) => esc(t.text)).join(" ")}${ref(l.today.map((t) => t.receipt))} <span class="faint">(today's data only; not counted as a sign at purchase)</span></p>`;
   for (const n of l.notes) h += `<p class="faint">${esc(n)}</p>`;
-  h += `<div class="links">${l.avoid ? `<a href="${esc(l.avoid.url)}" target="_blank" rel="noopener">AVOID.NET page</a>${l.avoid.trustScore !== null ? ` <span class="av-score">${l.avoid.trustScore}<small>/100</small></span>` : ""}` : `<span class="faint">No AVOID.NET page</span>`}<a href="${esc(l.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief now</a></div></div>`;
+  h += `<div class="links">${l.avoid ? `<a href="${esc(l.avoid.url)}" target="_blank" rel="noopener">AVOID.NET page</a>${l.avoid.trustScore !== null ? ` <span class="av-score">${l.avoid.trustScore}<small>/100</small></span>` : ""}` : `<span class="faint">No AVOID.NET page</span>`}${tradeLinkText(a, l.mint)}<a href="${esc(l.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief now</a></div></div>`;
   return h;
 }
+const tradeLinkText = (a, mint) => (a.tokens.some((t) => t.mint === mint) ? `<a href="#/trade/${esc(mint)}">Price chart</a>` : "");
 
 function solBlock(a, ref) {
   const ps = a.positions;
