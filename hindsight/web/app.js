@@ -2,7 +2,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-let DEMO = "7GBD3t2xWGbu9xhQP9r81EEbwhFvSp3Si4ki4gi7Sss6";
+let DEMO = null; // set from /api/health (HINDSIGHT_DEMO_WALLET); no example unless the owner agreed
 
 // ---------- formatting ----------
 function usd(v) {
@@ -348,6 +348,9 @@ function route() {
   if (view === "how") renderHow();
   window.scrollTo(0, 0);
 }
-$("#demo").setAttribute("href", `#/?wallet=${DEMO}`);
+fetch("/api/health").then((r) => r.json()).then((h) => {
+  DEMO = h.demoWallet && WALLET.test(h.demoWallet) ? h.demoWallet : null;
+  if (DEMO) { $("#demo").setAttribute("href", `#/?wallet=${DEMO}`); $("#demo-wrap").hidden = false; }
+}).catch(() => {});
 window.addEventListener("hashchange", route);
 route();

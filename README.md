@@ -21,23 +21,7 @@ Most people who trade meme tokens remember the wins. Hindsight starts with the l
 
 ## The example wallet
 
-The one-click example is `7GBD3t2xWGbu9xhQP9r81EEbwhFvSp3Si4ki4gi7Sss6`, a top trader on MEW and MOODENG on CoinGecko's top-traders lists. These are the results for it on 3 December 2026 (from the run behind the screenshots; figures change as prices move):
-
-- **Tokens:** 112 meme tokens traded; 52 ended in profit and 60 in a loss.
-- **Profit and loss:** +$2.69M (+$2.92M realized, −$222K unrealized). SOL, staked SOL and stablecoins are left out and listed.
-- **Biggest losses:** SLERF −$93K, CATS −$81K, Hobbes −$72K, WIT −$45K, Quant −$40K.
-- **Dated signs:**
-  - Of the 10 biggest losses examined, 6 have a known purchase day. No dated sign was visible for any of them.
-  - Most signs are "can't check" for these early-2024 purchases. CoinGecko's holder history for these tokens starts around October 2024, liquidity events start on 24 June 2026, and several tokens had too few daily prices before the purchase.
-  - Hindsight shows this rather than guessing.
-- **Against SOL:** 8 of the 10 biggest positions could be compared in full. $3.58M went in; the trades came to $4.22M, and the same money in SOL would be $3.52M. 5 of the 8 beat SOL. MEW was sold on average at 50% of its later daily peak.
-- **AVOID.NET pages:** MEW (trust score 75), LIBRA (0) and ACT (13).
-- **Cost:** about 12–17 seconds, with 106 new CoinGecko requests and 35 served from cache (104 of them wallet-trades requests).
-
-Other wallets tried:
-- **A large trader from WIF's top-traders list:** 105 tokens. Several positions lost most of the money put in.
-- **A very busy wallet with 27,283 tokens:** only the first 1,500 are read and 300 listed; its biggest positions have no daily prices and are reported as not compared.
-- **An address with no trades:** one request, "nothing to look back on".
+The site offers a one-click example only when `HINDSIGHT_DEMO_WALLET` is set, and it is only ever set to our own wallet or one whose owner agreed to be shown. Hindsight never features a stranger's wallet. With it unset, people paste their own address or connect Phantom.
 
 ## How it uses CoinGecko's API
 
@@ -125,7 +109,7 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
 npm ci
 cp .env.example .env      # add COINGECKO_PRO_API_KEY
 npm start                 # http://localhost:3000
-npm run analyze -- 7GBD3t2xWGbu9xhQP9r81EEbwhFvSp3Si4ki4gi7Sss6   # one analysis in the terminal
+npm run analyze -- <wallet address>   # one analysis in the terminal
 npm test && npm run typecheck
 ```
 

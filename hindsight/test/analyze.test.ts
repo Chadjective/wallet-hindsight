@@ -161,7 +161,8 @@ describe("analyzeWallet", () => {
 
 describe("housekeeping", () => {
   it("accepts Solana addresses only", () => {
-    expect(WALLET.test(DEMO_WALLET)).toBe(true);
+    expect(WALLET.test("EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm")).toBe(true);
+    expect(DEMO_WALLET).toBeNull(); // no example unless HINDSIGHT_DEMO_WALLET is set
     expect(WALLET.test("0xabc")).toBe(false);
     expect(WALLET.test("not a wallet; rm -rf")).toBe(false);
   });

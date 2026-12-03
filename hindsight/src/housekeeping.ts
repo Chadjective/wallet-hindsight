@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { MAX_CACHE_AGE_MS } from "../../engine/src/cache.js";
 
 export const WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-/** The one-click example: a successful, ordinary-looking trader (top trader on MEW and MOODENG). */
-export const DEMO_WALLET = "7GBD3t2xWGbu9xhQP9r81EEbwhFvSp3Si4ki4gi7Sss6";
+/**
+ * The one-click example wallet, from HINDSIGHT_DEMO_WALLET. It must be our own wallet or one
+ * whose owner agreed to be shown; with none set, the site offers no example.
+ */
+export const DEMO_WALLET: string | null = WALLET.test(process.env.HINDSIGHT_DEMO_WALLET ?? "") ? process.env.HINDSIGHT_DEMO_WALLET! : null;
 
 /** The disk cache holds token and SOL prices only; delete anything older than 24 hours. */
 export function sweepDiskCache(dir: string, maxAgeMs = MAX_CACHE_AGE_MS, now = Date.now()): number {
