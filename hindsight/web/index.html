@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallet Hindsight</title>
+<meta name="description" content="Paste a Solana wallet and see what its meme-token trading really did, against simply holding SOL, with a receipt behind every figure.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23d9480f'/><path d='M9 17l5 5 9-12' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="dot"></span>Wallet Hindsight</a>
+  <nav>
+    <a href="#/" data-route="home">Look back</a>
+    <a href="#/how" data-route="how">How it works</a>
+  </nav>
+</header>
+
+<main id="app">
+  <section data-view="home">
+    <h1>What did your meme coins really do for you?</h1>
+    <p class="lede">Paste a Solana wallet. Hindsight reads its trading history from CoinGecko, adds it up in plain words, compares it with putting the same money into SOL on the same days, and links every figure to the request it came from.</p>
+    <form id="form" class="search">
+      <input id="wallet" name="wallet" placeholder="Wallet address" autocomplete="off" spellcheck="false" required aria-label="Solana wallet address">
+      <button type="submit">Look back</button>
+    </form>
+    <p class="examples">Try the <a id="demo" href="#/">example wallet</a>, an active meme-token trader. Wallets you look up are not stored.</p>
+    <div id="out" aria-live="polite"></div>
+  </section>
+
+  <section data-view="how" hidden>
+    <h1>How it works</h1>
+    <p class="lede">Every number comes from CoinGecko's on-chain and market data, fetched when you ask. Each one carries a numbered receipt: the request, the time it was made, and a SHA-256 fingerprint of the exact response.</p>
+    <div id="how-body"></div>
+  </section>
+</main>
+
+<footer>
+  Data provided by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko</a> · Records from <a href="https://avoid.net" rel="noopener">AVOID.NET</a> · Part of the AVOID.NET family: <a href="https://avoid-sentinel-production.up.railway.app/" rel="noopener">Sentinel</a>, <a href="https://repeat-winners-production.up.railway.app/" rel="noopener">Repeat Winners</a>, <a href="https://long-tail-ledger-production.up.railway.app/" rel="noopener">Long Tail Ledger</a> · Not financial advice
+</footer>
+<script src="/app.js" type="module"></script>
+</body>
+</html>
