@@ -66,12 +66,16 @@ export interface TradesRead {
   complete: boolean;
   windowsRead: number;
   firstBuyDay: string | null;
+  /** Day of the last trade found (buy or sell). In first-buy mode reading stops early, so this is not the last trade. */
+  lastTradeDay: string | null;
+  /** The pool of the first buy found. */
+  firstBuyPool: string | null;
   receipts: string[];
   startDay: string;
   stoppedBy: StoppedBy;
 }
 
-export interface TokenRow { mint: string; symbol: string | null; name: string | null; realizedUsd: number; unrealizedUsd: number | null; totalUsd: number; buyUsd: number; receipt: string }
+export interface TokenRow { mint: string; symbol: string | null; name: string | null; realizedUsd: number; unrealizedUsd: number | null; totalUsd: number; buyUsd: number; avgBuyPriceUsd: number | null; buyCount: number; sellCount: number; receipt: string }
 
 export interface TodayFact { key: string; label: string; text: string; receipt: string }
 
@@ -209,7 +213,7 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
   const partial = walletWide.totalTokens !== null && tokensRead < walletWide.totalTokens;
   const memes = stats.filter(isMemeCandidate);
   const tokenRows: TokenRow[] = memes
-    .map((t) => ({ mint: t.address, symbol: t.symbol, name: t.name, realizedUsd: t.realizedUsd, unrealizedUsd: t.unrealizedUsd, totalUsd: resultOf(t), buyUsd: t.buyUsd, receipt: statReceipt.get(t.address)! }))
+    .map((t) => ({ mint: t.address, symbol: t.symbol, name: t.name, realizedUsd: t.realizedUsd, unrealizedUsd: t.unrealizedUsd, totalUsd: resultOf(t), buyUsd: t.buyUsd, avgBuyPriceUsd: t.avgBuyPriceUsd, buyCount: t.buyCount, sellCount: t.sellCount, receipt: statReceipt.get(t.address)! }))
     .sort((a, b) => a.totalUsd - b.totalUsd);
 
   const holdings: Holding[] = [];
@@ -323,7 +327,7 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
     const label = stat.symbol ?? stat.address.slice(0, 6);
     const pos: Position = {
       mint: stat.address, symbol: stat.symbol, name: stat.name, pnl: stat, pnlReceipt: statReceipt.get(stat.address)!, priceSource: null, priceReceipts: [],
-      trades: { mode: "full", expected: { buys: stat.buyCount, sells: stat.sellCount }, found: { buys: 0, sells: 0 }, complete: false, windowsRead: 0, firstBuyDay: null, receipts: [], startDay: today, stoppedBy: "no_prices" },
+      trades: { mode: "full", expected: { buys: stat.buyCount, sells: stat.sellCount }, found: { buys: 0, sells: 0 }, complete: false, windowsRead: 0, firstBuyDay: null, lastTradeDay: null, firstBuyPool: null, receipts: [], startDay: today, stoppedBy: "no_prices" },
       sol: null, timing: null, timingText: "—", avoid: null, sentinelUrl: SENTINEL_BRIEF + stat.address, notes: [],
     };
     positions[pickedPositions.indexOf(stat)] = pos;
@@ -548,7 +552,7 @@ async function readTrades(
   const found = count();
   return {
     list,
-    read: { mode, expected: { buys: stat.buyCount, sells: stat.sellCount }, found, complete: found.buys >= stat.buyCount && found.sells >= stat.sellCount, windowsRead: windows, firstBuyDay: list.find((t) => t.side === "buy")?.day ?? null, receipts: recs, startDay, stoppedBy },
+    read: { mode, expected: { buys: stat.buyCount, sells: stat.sellCount }, found, complete: found.buys >= stat.buyCount && found.sells >= stat.sellCount, windowsRead: windows, firstBuyDay: list.find((t) => t.side === "buy")?.day ?? null, lastTradeDay: list.at(-1)?.day ?? null, firstBuyPool: list.find((t) => t.side === "buy")?.pool ?? null, receipts: recs, startDay, stoppedBy },
   };
 }
 

@@ -1,8 +1,13 @@
 // Wallet Hindsight web client. No framework, no build step.
+import { tradeFacts, chartWindow, closesFromOhlcv, priceScale, priceText, addDays, BEFORE_DAYS, AFTER_DAYS } from "./trade.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let DEMO = null; // set from /api/health (HINDSIGHT_DEMO_WALLET); no example unless the owner agreed
+// The report on screen, kept in this tab's memory only, so the trade screen can reuse it
+// without putting the wallet in the address bar. A reload forgets it.
+let lastAnalysis = null;
+let reportScroll = 0;
 
 // ---------- formatting ----------
 function usd(v) {
@@ -92,7 +97,7 @@ function render(a) {
 
   // 2. Per token, losers first
   const losers = a.tokens.filter((t) => t.totalUsd < 0), winners = a.tokens.filter((t) => t.totalUsd >= 0);
-  const row = (t) => `<div class="av-row ${t.totalUsd < 0 ? "critical" : "ok"}"><span class="row-main"><span class="row-sym">${tok(t)}</span> <span class="faint">${esc(t.name || "")}</span></span><span class="row-fig ${cls(t.totalUsd)}">${signed(t.totalUsd)}${ref(t.receipt)}</span><span class="row-sub">${signed(t.realizedUsd)} realized · ${t.unrealizedUsd === null ? "nothing held" : signed(t.unrealizedUsd) + " unrealized"} · ${usd(t.buyUsd)} put in</span></div>`;
+  const row = (t) => `<div class="av-row ${t.totalUsd < 0 ? "critical" : "ok"}"><span class="row-main"><span class="row-sym">${tradeLink(a, t.mint, tok(t))}</span> <span class="faint">${esc(t.name || "")}</span></span><span class="row-fig ${cls(t.totalUsd)}">${signed(t.totalUsd)}${ref(t.receipt)}</span><span class="row-sub">${signed(t.realizedUsd)} realized · ${t.unrealizedUsd === null ? "nothing held" : signed(t.unrealizedUsd) + " unrealized"} · ${usd(t.buyUsd)} put in</span></div>`;
   html += `<div class="av-card"><p class="av-label">Profit and loss per token · losses first</p>`;
   if (losers.length) {
     html += `<div class="av-rows">${losers.slice(0, 15).map(row).join("")}</div>`;
@@ -112,7 +117,7 @@ function render(a) {
       const pats = a.patterns;
       html += `<div class="av-callout ${pats.some((p) => p.visible > 0) ? "warning" : ""}"><p class="av-label" style="margin:0 0 4px">Repeated signs</p><ul class="pattern-list">${pats.map((p) => `<li class="${p.visible ? "" : "zero"}">${esc(p.sentence)}</li>`).join("")}</ul></div>`;
     }
-    for (const l of a.losses) html += lossBlock(l, ref);
+    for (const l of a.losses) html += lossBlock(l, ref, a);
   }
   html += `</div>`;
 
@@ -138,8 +143,8 @@ function render(a) {
   return html + receiptsBlock(a);
 }
 
-function lossBlock(l, ref) {
-  let h = `<div class="loss-block"><div class="loss-head"><h3>${tok(l)}</h3><span class="loss">${signed(l.totalUsd)}${ref(l.pnlReceipt)}</span>`;
+function lossBlock(l, ref, a) {
+  let h = `<div class="loss-block"><div class="loss-head"><h3>${tradeLink(a, l.mint, tok(l))}</h3><span class="loss">${signed(l.totalUsd)}${ref(l.pnlReceipt)}</span>`;
   h += l.firstBuy ? `<span class="muted">first bought ${day(l.firstBuy.day)} (${usd(l.firstBuy.usd)})${ref(l.firstBuy.receipt)}</span>` : "";
   if (l.visibleCount) h += `<span class="av-tag warning">${l.visibleCount} sign${l.visibleCount > 1 ? "s" : ""} visible on the day you bought</span>`;
   h += `</div>`;
@@ -177,7 +182,7 @@ function solBlock(a, ref) {
   html += `<div class="av-table-wrap" style="margin-top:12px"><table class="av-table"><thead><tr><th>Token</th><th class="num">Put in</th><th class="num">Your trades</th><th class="num">In SOL</th><th class="num">Sold at</th></tr></thead><tbody>`;
   for (const p of ps) {
     if (!p.sol || p.sol.yoursUsd === null) { html += `<tr><td>${tok(p)}</td><td class="num">${usd(p.pnl.buyUsd)}${ref(p.pnlReceipt)}</td><td colspan="3" class="muted">— not compared†</td></tr>`; continue; }
-    html += `<tr><td>${tok(p)}${p.trades.complete ? "" : "*"}</td><td class="num">${usd(p.sol.spentUsd)}${ref(p.trades.receipts)}</td><td class="num">${usd(p.sol.yoursUsd)}${ref([...p.trades.receipts, ...p.priceReceipts])}</td><td class="num">${usd(p.sol.solUsd)}${ref([a.solNow?.receipt])}</td><td class="num">${p.pnl.sellCount && p.timing ? pctOf(p.timing.sellShareOfPeak) + " of peak" : "—"}${ref(p.priceReceipts)}</td></tr>`;
+    html += `<tr><td>${tradeLink(a, p.mint, tok(p))}${p.trades.complete ? "" : "*"}</td><td class="num">${usd(p.sol.spentUsd)}${ref(p.trades.receipts)}</td><td class="num">${usd(p.sol.yoursUsd)}${ref([...p.trades.receipts, ...p.priceReceipts])}</td><td class="num">${usd(p.sol.solUsd)}${ref([a.solNow?.receipt])}</td><td class="num">${p.pnl.sellCount && p.timing ? pctOf(p.timing.sellShareOfPeak) + " of peak" : "—"}${ref(p.priceReceipts)}</td></tr>`;
   }
   html += `</tbody></table></div>`;
   const notes = ps.filter((p) => !p.trades.complete || !p.sol).map((p) => `${tok(p)}: ${esc(p.notes[0] || "not enough data.")}`);
@@ -255,6 +260,11 @@ function wire(a) {
   bars.addEventListener("mouseleave", () => (tip.hidden = true));
 }
 
+function showReport() {
+  $("#out").innerHTML = render(lastAnalysis);
+  wire(lastAnalysis);
+}
+
 // ---------- loading with progress ----------
 let current = 0;
 async function analyse(wallet) {
@@ -270,7 +280,7 @@ async function analyse(wallet) {
       const r = await fetch(`/api/analysis?wallet=${encodeURIComponent(wallet)}`);
       const body = await r.json().catch(() => ({}));
       if (ticket !== current) return;
-      if (r.status === 200 && body.status === "done") { out.innerHTML = render(body.analysis); wire(body.analysis); return; }
+      if (r.status === 200 && body.status === "done") { lastAnalysis = body.analysis; showReport(); return; }
       if (r.status !== 202) throw new Error(body.error || `Request failed (${r.status})`);
       const secs = Math.round((Date.now() - started) / 1000);
       out.innerHTML = `<div class="av-card progress"><span class="spinner" aria-hidden="true"></span><div><div>${esc(body.progress || "Working…")}</div><div class="faint">${secs}s so far · usually under 30 seconds</div></div></div>`;
@@ -338,15 +348,226 @@ async function renderHow() {
   el.dataset.done = "1";
 }
 
+// ---------- trade detail (#/trade/<mint>): reuses the report in memory ----------
+const tradeLink = (a, mint, label) => (a.tokens.some((t) => t.mint === mint) ? `<a class="tok-link" href="#/trade/${esc(mint)}">${label}</a>` : label);
+
+let chartState = null;
+async function renderTrade(mint) {
+  const el = $("#trade-body");
+  const a = lastAnalysis;
+  if (!a) {
+    el.innerHTML = `<div class="av-card"><p class="av-label">Trade detail</p><p>This screen uses the report open in this tab, and the report is not kept anywhere else. Open your report again, then pick a token.</p><p><a class="av-btn" href="#/">Look back →</a></p></div>`;
+    return;
+  }
+  const f = tradeFacts(a, mint);
+  if (!f) { el.innerHTML = `<div class="av-card"><p>This token is not in the report on screen.</p><p><a href="#/" data-back>← Back to the report</a></p></div>`; return; }
+  const ids = new Set();
+  const want = (x) => (Array.isArray(x) ? x : [x]).forEach((id) => id && ids.add(id));
+  if (f.row) want(f.row.receipt);
+  if (f.loss) { want(f.loss.pnlReceipt); want(f.loss.firstBuy?.receipt); f.loss.signs.forEach((s) => want(s.receipts)); }
+  if (f.position) { want(f.position.pnlReceipt); want(f.position.trades.receipts); }
+  const name = `${esc(f.symbol || mint.slice(0, 6))}${f.name && f.name !== f.symbol ? ` <span class="faint">${esc(f.name)}</span>` : ""}`;
+  el.innerHTML = `<p><a href="#/" data-back>← Back to the report</a></p>
+    <h1 class="trade-title">${name}</h1>
+    <div class="av-card"><p class="av-label">Price while you held it</p><div id="chart-box"><div class="progress"><span class="spinner" aria-hidden="true"></span><div>Reading daily prices…</div></div></div></div>
+    <div id="trade-rest"></div>`;
+  window.scrollTo(0, 0);
+
+  let chart = null, err = null;
+  try {
+    const q = (f.firstBuyDay ? `&from=${addDays(f.firstBuyDay, -BEFORE_DAYS)}` : "")
+      + (f.firstBuyDay && !f.stillHeld && f.lastTradeDay ? `&to=${addDays(f.lastTradeDay, AFTER_DAYS)}` : "")
+      + (f.firstBuyPool ? `&pool=${encodeURIComponent(f.firstBuyPool)}` : "");
+    const r = await fetch(`/api/chart?mint=${encodeURIComponent(mint)}${q}`);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`);
+    chart = body;
+  } catch (e) { err = e.message; }
+  if (lastAnalysis !== a || !location.hash.startsWith(`#/trade/${mint}`)) return;
+
+  // Local receipt numbering for this screen: the report's receipts used here, then the chart's.
+  const byId = new Map(a.receipts.map((r) => [r.id, r]));
+  const local = [...ids].map((id) => byId.get(id)).filter(Boolean);
+  for (const r of chart?.receipts ?? []) if (!local.some((x) => x.id === r.id)) local.push(r);
+  const ref = makeRef({ receipts: local });
+  const chartIds = (chart?.receipts ?? []).map((r) => r.id);
+
+  const points = closesFromOhlcv(chart?.ohlcv);
+  const win = points.length ? chartWindow(points, f) : null;
+  const box = $("#chart-box");
+  if (!win) {
+    box.innerHTML = `<p class="muted">— ${esc(err || "CoinGecko has no daily prices for this token.")}</p>`;
+    chartState = null;
+  } else {
+    chartState = { f, win, ref, chartIds, source: chart.source };
+    box.innerHTML = chartShell(f, win, ref, chartIds);
+    drawChart();
+  }
+
+  // Facts about this trade, all from the report.
+  const p = f.loss?.pnl ?? f.position?.pnl ?? null;
+  const row = f.row;
+  let h = "";
+  h += `<div class="av-card"><p class="av-label">This token in your wallet</p><dl class="facts">`;
+  const fact = (k, v) => (h += `<div><dt>${k}</dt><dd>${v}</dd></div>`);
+  if (row) fact("Result", `<span class="${cls(row.totalUsd)}">${signed(row.totalUsd)}</span>${ref(row.receipt)} <span class="faint">(${signed(row.realizedUsd)} on sales · ${row.unrealizedUsd === null ? "nothing held" : signed(row.unrealizedUsd) + " on tokens still held"})</span>`);
+  if (row) fact("Money put in", `${usd(row.buyUsd)} over ${row.buyCount} buy${row.buyCount === 1 ? "" : "s"}, ${row.sellCount} sell${row.sellCount === 1 ? "" : "s"}${ref(row.receipt)}`);
+  fact("Your average buy price", `${priceText(f.avgBuyPriceUsd)}${ref(row?.receipt ?? f.loss?.pnlReceipt ?? f.position?.pnlReceipt)}`);
+  if (p && p.sellCount > 0) fact("Your average sell price", `${priceText(p.avgSellPriceUsd)}${ref(f.loss?.pnlReceipt ?? f.position?.pnlReceipt)}`);
+  fact("First buy", f.firstBuyDay ? `${day(f.firstBuyDay)}${f.loss?.firstBuy ? ` (${usd(f.loss.firstBuy.usd)})${ref(f.loss.firstBuy.receipt)}` : ref(f.position?.trades.receipts ?? [])}` : `— <span class="faint">The purchase day is read only for the ${a.limits.losses} biggest losses and ${a.limits.positions} biggest positions.</span>`);
+  fact("Held until", !f.firstBuyDay ? "—" : f.stillHeld ? "Still held today" : f.lastTradeDay ? `${day(f.lastTradeDay)} (last trade found)` : `— <span class="faint">Only trades up to the first buy were read for this token.</span>`);
+  h += `</dl></div>`;
+
+  h += `<div class="av-card"><p class="av-label">Warning signs, dated</p>`;
+  if (!f.signsChecked) h += `<p class="muted">${f.loss ? "The purchase day is unknown, so no sign could be dated." : `Signs are dated only for the ${a.limits.losses} biggest losses; this token is not one of them.`}</p>`;
+  else if (!f.marks.length) h += `<p class="muted">None of the dated signs was visible on the day you bought.${ref(f.loss.signs.flatMap((s) => s.receipts))}</p>`;
+  else {
+    h += `<p class="prose muted">Each sign is placed on the last day of the data it uses, before the day you bought.</p><div class="av-rows">`;
+    for (const m of f.marks) h += `<div class="av-row critical"><span class="mark-n" aria-hidden="true">${m.n}</span><span class="row-main"><b>${esc(m.label)}</b>${ref(m.receipts)}<span class="row-sub">${day(m.day)} · ${esc(m.detail)}${m.sourceUrl ? ` (<a href="${esc(m.sourceUrl)}" target="_blank" rel="noopener">source</a>)` : ""}</span></span></div>`;
+    h += `</div>`;
+    if (win?.hiddenMarks.length) h += `<p class="faint">Not drawn (outside the chart's dates): ${win.hiddenMarks.map((m) => `${m.n} (${day(m.day)})`).join(", ")}.</p>`;
+  }
+  if (f.loss) {
+    const other = f.loss.signs.filter((s) => s.status !== "visible");
+    if (other.length) h += `<details class="more"><summary>${other.length} other sign${other.length > 1 ? "s" : ""}: not seen or can't check</summary><ul class="signs">${other.map((s) => `<li><div class="sign-name">${esc(s.label)} ${TAG[s.status]}${ref(s.receipts)}</div><div class="sign-detail">${esc(s.detail)}</div></li>`).join("")}</ul></details>`;
+  }
+  h += `</div>`;
+  const avoid = f.loss?.avoid ?? f.position?.avoid ?? null;
+  h += `<div class="links trade-links">${avoid ? `<a href="${esc(avoid.url)}" target="_blank" rel="noopener">AVOID.NET page</a>` : ""}<a href="https://avoid-sentinel-production.up.railway.app/#/?mint=${esc(mint)}" target="_blank" rel="noopener">Sentinel brief now</a></div>`;
+  h += `<details class="receipts av-card"><summary>${local.length} receipts for this screen</summary><ol>${local.map((r, i) => `<li id="rc-${i + 1}">${esc(r.source)} · ${esc(r.endpoint)} · ${esc(r.fetchedAt)}<br>${esc(r.url)}<br>sha256 ${esc(r.bodySha256)}</li>`).join("")}</ol></details>`;
+  $("#trade-rest").innerHTML = h;
+}
+
+function chartShell(f, win, ref, chartIds) {
+  const fromTo = `${day(win.from)} to ${day(win.to)}`;
+  return `<div class="legend chart-legend" aria-hidden="true">
+      <span><i class="lg-line"></i>Daily closing price</span>
+      ${f.avgBuyPriceUsd ? `<span><i class="lg-dash"></i>Your average buy price</span>` : ""}
+      ${win.holdFrom ? `<span><i class="lg-band"></i>While you held it</span>` : ""}
+      ${win.shownMarks.length ? `<span><i class="lg-mark"></i>Warning sign</span>` : ""}
+    </div>
+    <div class="chart-wrap" id="chart-wrap"><svg id="chart" role="img" aria-label="Daily closing price of ${esc(f.symbol || "the token")} in US dollars, ${fromTo}"></svg><div class="tip" id="ctip" hidden></div></div>
+    <p class="faint">Price in US dollars, one point per day (CoinGecko on-chain daily candles${chartState?.source === "pool" ? " from the pool of your first buy" : ""}${ref(chartIds)}), ${fromTo}.${win.holdFrom && win.holdFrom < win.from ? ` CoinGecko's daily prices start on ${day(win.from)}, after your first buy on ${day(win.holdFrom)}, so the first buy is not on the chart.` : ""} <span id="scale-note"></span></p>
+    <details class="more"><summary>Show the daily prices as a table</summary><div class="av-table-wrap price-table"><table class="av-table"><thead><tr><th>Day</th><th class="num">Closing price</th></tr></thead><tbody>${win.points.slice().reverse().map((p) => `<tr><td>${day(p.day)}</td><td class="num">${priceText(p.close)}</td></tr>`).join("")}</tbody></table></div></details>`;
+}
+
+const svgEl = (tag, attrs, text) => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(" ")}>${text ?? ""}</${tag}>`;
+function drawChart() {
+  const svg = $("#chart"), wrap = $("#chart-wrap");
+  if (!svg || !chartState) return;
+  const { f, win } = chartState;
+  const W = Math.max(280, Math.round(wrap.clientWidth)), narrow = W < 520;
+  const H = narrow ? 250 : 320;
+  const m = { l: narrow ? 58 : 70, r: 10, t: 26, b: 26 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const pts = win.points;
+  const sc = priceScale([...pts.map((p) => p.close), ...(f.avgBuyPriceUsd ? [f.avgBuyPriceUsd] : [])]);
+  const t0 = Date.parse(win.from), t1 = Date.parse(win.to);
+  const x = (d) => m.l + (t1 === t0 ? iw / 2 : ((Date.parse(d) - t0) / (t1 - t0)) * iw);
+  const y = (v) => m.t + ih - sc.y(v) * ih;
+  let g = "";
+  // Gridlines and price labels (greyscale structure).
+  for (const t of sc.ticks) g += svgEl("line", { x1: m.l, x2: W - m.r, y1: y(t).toFixed(1), y2: y(t).toFixed(1), class: "c-grid" }) + svgEl("text", { x: m.l - 6, y: (y(t) + 4).toFixed(1), class: "c-axis", "text-anchor": "end" }, esc(priceText(t)));
+  // Date labels.
+  const n = narrow ? 3 : 5;
+  for (let i = 0; i < n; i++) {
+    const d = new Date(t0 + ((t1 - t0) * i) / (n - 1)).toISOString().slice(0, 10);
+    const lbl = new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", year: "numeric", day: narrow ? undefined : "numeric", timeZone: "UTC" });
+    g += svgEl("text", { x: x(d).toFixed(1), y: H - 6, class: "c-axis", "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" }, esc(lbl));
+  }
+  // Holding window.
+  if (win.holdFrom) {
+    const a = x(win.holdFrom < win.from ? win.from : win.holdFrom), b = x(win.holdTo > win.to ? win.to : win.holdTo);
+    g += svgEl("rect", { x: a.toFixed(1), y: m.t, width: Math.max(1, b - a).toFixed(1), height: ih, class: "c-band" });
+    if (win.holdFrom >= win.from) {
+      g += svgEl("line", { x1: a.toFixed(1), x2: a.toFixed(1), y1: m.t, y2: m.t + ih, class: "c-buy" });
+      const right = a > m.l + iw * 0.7;
+      g += svgEl("text", { x: (right ? a - 4 : a + 4).toFixed(1), y: m.t + 12, class: "c-note c-halo", "text-anchor": right ? "end" : "start" }, "First buy");
+    }
+  }
+  // Price line.
+  g += svgEl("path", { d: pts.map((p, i) => `${i ? "L" : "M"}${x(p.day).toFixed(1)},${y(p.close).toFixed(1)}`).join(""), class: "c-price" });
+  // Average buy price.
+  if (f.avgBuyPriceUsd) {
+    const yy = y(f.avgBuyPriceUsd).toFixed(1);
+    g += svgEl("line", { x1: m.l, x2: W - m.r, y1: yy, y2: yy, class: "c-avg" });
+    g += svgEl("text", { x: W - m.r - 2, y: (+yy - 5).toFixed(1), class: "c-note c-halo", "text-anchor": "end" }, `Your average buy ${esc(priceText(f.avgBuyPriceUsd))}`);
+  }
+  // Warning signs: the only coloured marks.
+  const close = new Map(pts.map((p) => [p.day, p.close]));
+  const near = (d) => { for (let k = 0; k < 7; k++) { const v = close.get(addDays(d, -k)); if (v) return v; } return null; };
+  // Numbers above the plot; when signs are close together, later numbers move right so none overlap.
+  let lastLabel = -Infinity;
+  for (const mk of win.shownMarks) {
+    const xx = x(mk.day), v = near(mk.day);
+    const lx = Math.max(xx, lastLabel + 14);
+    lastLabel = lx;
+    g += svgEl("line", { x1: xx.toFixed(1), x2: xx.toFixed(1), y1: m.t - 4, y2: m.t + ih, class: "c-mark-line" });
+    if (v) g += svgEl("circle", { cx: xx.toFixed(1), cy: y(v).toFixed(1), r: 5, class: "c-mark" });
+    g += svgEl("text", { x: lx.toFixed(1), y: m.t - 8, class: "c-mark-n", "text-anchor": "middle" }, String(mk.n));
+  }
+  g += svgEl("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ih, class: "c-cross", id: "cross", visibility: "hidden" });
+  g += svgEl("circle", { cx: 0, cy: 0, r: 4, class: "c-dot", id: "cdot", visibility: "hidden" });
+  g += svgEl("rect", { x: m.l, y: m.t, width: iw, height: ih, class: "c-hit", id: "chit" });
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  svg.innerHTML = g;
+  $("#scale-note").textContent = sc.log ? "The price scale is logarithmic: each gridline is 10 times the one below, so big moves fit." : "";
+
+  // Hover / touch: crosshair and the day's close, plus any sign on that day.
+  const hit = $("#chit"), tip = $("#ctip"), cross = $("#cross"), dot = $("#cdot");
+  const move = (clientX) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((clientX - box.left) / box.width) * W;
+    const t = t0 + ((px - m.l) / iw) * (t1 - t0);
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(Date.parse(p.day) - t) < Math.abs(Date.parse(best.day) - t)) best = p;
+    const xx = x(best.day), yy = y(best.close);
+    cross.setAttribute("x1", xx); cross.setAttribute("x2", xx); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", xx); dot.setAttribute("cy", yy); dot.setAttribute("visibility", "visible");
+    const marks = win.shownMarks.filter((mk) => mk.day === best.day);
+    const held = win.holdFrom && best.day >= win.holdFrom && best.day <= win.holdTo;
+    tip.innerHTML = `<b>${day(best.day)}</b><br>Closing price ${priceText(best.close)}${f.avgBuyPriceUsd ? `<br><span class="faint">${best.close >= f.avgBuyPriceUsd ? "Above" : "Below"} your average buy</span>` : ""}${held ? `<br><span class="faint">While you held it</span>` : ""}${marks.map((mk) => `<br><span class="loss">${mk.n}. ${esc(mk.label)}</span>`).join("")}`;
+    tip.hidden = false;
+    const scale = box.width / W;
+    tip.style.left = Math.max(0, Math.min(xx * scale + 12, box.width - 190)) + "px";
+    tip.style.top = Math.max(0, yy * scale - 20) + "px";
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); };
+  hit.addEventListener("mousemove", (e) => move(e.clientX));
+  hit.addEventListener("mouseleave", hide);
+  hit.addEventListener("touchstart", (e) => move(e.touches[0].clientX), { passive: true });
+  hit.addEventListener("touchmove", (e) => move(e.touches[0].clientX), { passive: true });
+}
+let resizeTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawChart, 150); });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("a[data-back]");
+  if (!b || !lastAnalysis) return;
+  e.preventDefault();
+  history.back();
+});
+
 // ---------- router ----------
+let prevView = "home";
 function route() {
   const [path, query] = location.hash.replace(/^#/, "").split("?");
-  const view = path === "/how" ? "how" : "home";
+  const trade = path.match(/^\/trade\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+  const view = path === "/how" ? "how" : trade ? "trade" : "home";
+  if (prevView === "home" && view !== "home") reportScroll = window.scrollY;
   document.querySelectorAll("[data-view]").forEach((s) => (s.hidden = s.dataset.view !== view));
   document.querySelectorAll(".av-nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
-  if (view === "home") { const w = new URLSearchParams(query ?? "").get("wallet"); if (w) analyse(w.trim()); }
+  let scrollTo = 0;
+  if (view === "home") {
+    const w = (new URLSearchParams(query ?? "").get("wallet") ?? "").trim();
+    // Coming back from a trade: the report is still in memory, so show it again where it was.
+    if (w && lastAnalysis && lastAnalysis.wallet === w) { if (!$("#out .av-card")) showReport(); scrollTo = prevView === "home" ? 0 : reportScroll; }
+    else if (w) analyse(w);
+  }
   if (view === "how") renderHow();
-  window.scrollTo(0, 0);
+  if (view === "trade") renderTrade(trade[1]);
+  prevView = view;
+  window.scrollTo(0, scrollTo);
 }
 fetch("/api/health").then((r) => r.json()).then((h) => {
   DEMO = h.demoWallet && WALLET.test(h.demoWallet) ? h.demoWallet : null;

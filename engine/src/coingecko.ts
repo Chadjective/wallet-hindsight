@@ -106,6 +106,14 @@ export class CoinGecko {
       TTL.liquidity,
     );
   }
+  poolOhlcv(pool: string, timeframe: OhlcvTimeframe, opts: { token?: string; limit?: number; beforeTimestamp?: number } = {}): Promise<Sourced<any>> {
+    return this.http.get(
+      "pool_ohlcv",
+      `/onchain/networks/${NETWORK}/pools/${pool}/ohlcv/${timeframe}`,
+      { token: opts.token, limit: opts.limit ?? 1000, before_timestamp: opts.beforeTimestamp },
+      TTL.ohlcv,
+    );
+  }
   trendingPools(): Promise<Sourced<any>> {
     return this.http.get("trending_pools", `/onchain/networks/${NETWORK}/trending_pools`, {}, TTL.trending);
   }
