@@ -195,7 +195,7 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
   let pagesRead = 0;
   for (let page = 1; page <= LIMITS.pnlPages; page++) {
     progress(`Reading profit and loss${page > 1 ? ` (page ${page})` : ""}…`);
-    const r = keep(await soft(deps.cgWallet.walletPnl(wallet, { page, perPage: 300 })));
+    const r = keep(await soft(deps.cgWallet.walletPnl(wallet, { page, perPage: 300, sort: PNL_SORT })));
     if (!r) break;
     pagesRead++;
     pnlReceipts.push(r.receipt.id);
@@ -556,11 +556,20 @@ async function readTrades(
   };
 }
 
+/**
+ * Largest stakes first. CoinGecko's default order is by realized profit, so a very active
+ * wallet read up to the page cap would show only its winners; "most money put in" is the
+ * fair sample (it offers no ascending order). Wallets under the cap are read whole either way.
+ */
+export const PNL_SORT = "total_buy_usd_desc";
+
 /** The shareable lines: counts and ranges only, never the address or an exact amount. */
 export function shareLines(a: Analysis): string[] {
   const h = a.headline;
   if (a.empty) return ["What did my meme coins really do for me?", "Nothing to look back on yet.", "Data by CoinGecko API · Wallet Hindsight"];
-  const lines = ["What did my meme coins really do for me?", `${h.tokensTraded} meme tokens traded, ${h.inProfit} ended in profit.`, `Overall: ${usdRange(h.totalUsd)}.`];
+  const lines = ["What did my meme coins really do for me?", h.partial && h.walletWide.totalTokens !== null
+    ? `Of my ${h.tokensRead.toLocaleString("en-US")} biggest positions (out of ${h.walletWide.totalTokens.toLocaleString("en-US")} tokens traded): ${h.tokensTraded} meme tokens, ${h.inProfit} ended in profit.`
+    : `${h.tokensTraded} meme tokens traded, ${h.inProfit} ended in profit.`, h.partial ? `Overall on those: ${usdRange(h.totalUsd)}.` : `Overall: ${usdRange(h.totalUsd)}.`];
   const top = a.patterns.find((p) => p.visible > 0);
   if (top) lines.push(top.sentence.replace(" your ", " my "));
   if (a.totals) lines.push(a.totals.yoursUsd >= a.totals.solUsd ? "My biggest trades did better than the same money in SOL on the same days." : "The same money in SOL on the same days would have done better than my biggest trades.");

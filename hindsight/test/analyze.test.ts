@@ -6,7 +6,7 @@ import { CoinGecko } from "../../engine/src/coingecko.js";
 import { AvoidClient } from "../../engine/src/avoid.js";
 import { addDays } from "../../engine/src/dates.js";
 import type { FetchLike } from "../../engine/src/http.js";
-import { analyzeWallet, LIMITS } from "../src/analyze.js";
+import { analyzeWallet, LIMITS, shareLines } from "../src/analyze.js";
 import { loadThresholds } from "../src/signals.js";
 import { sweepDiskCache, WALLET, DEMO_WALLET } from "../src/housekeeping.js";
 
@@ -94,6 +94,8 @@ describe("analyzeWallet", () => {
     expect(a.headline).toMatchObject({ tokensTraded: 2, inProfit: 1, inLoss: 1, realizedUsd: 65, unrealizedUsd: -20 });
     expect(a.tokens.map((t) => t.symbol)).toEqual(["LOSE", "WIN"]);
     expect(a.tokens[0]!.totalUsd).toBe(-80);
+    // Largest stakes first, so a wallet over the page cap is not read winners-only.
+    expect(calls.find((c) => c.includes("/pnl"))).toContain("sort=total_buy_usd_desc");
 
     const l = a.losses[0]!;
     expect(l.symbol).toBe("LOSE");
@@ -176,5 +178,16 @@ describe("housekeeping", () => {
     expect(sweepDiskCache(dir)).toBe(1);
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
+  });
+});
+
+describe("shareLines on a partial read", () => {
+  it("says the counts cover only the biggest positions read", async () => {
+    const a = await analyzeWallet(W, deps([]));
+    const partial = { ...a, headline: { ...a.headline, partial: true, tokensRead: 1500, walletWide: { ...a.headline.walletWide, totalTokens: 15269 } } };
+    const lines = shareLines(partial);
+    expect(lines[1]).toBe("Of my 1,500 biggest positions (out of 15,269 tokens traded): 2 meme tokens, 1 ended in profit.");
+    expect(lines[2]).toMatch(/^Overall on those: /);
+    expect(shareLines(a)[1]).toBe("2 meme tokens traded, 1 ended in profit.");
   });
 });
