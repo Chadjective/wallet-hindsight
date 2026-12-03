@@ -2,7 +2,6 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const SENTINEL = "https://avoid-sentinel-production.up.railway.app/#/?mint=";
 let DEMO = "7GBD3t2xWGbu9xhQP9r81EEbwhFvSp3Si4ki4gi7Sss6";
 
 // ---------- formatting ----------
@@ -18,27 +17,22 @@ function usd(v) {
   return `${s}$${a.toFixed(2)}`;
 }
 const signed = (v) => (v === null || v === undefined ? "—" : (v > 0 ? "+" : "") + usd(v));
-const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
-function price(v) {
-  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
-  if (v >= 1) return "$" + v.toFixed(2);
-  if (v >= 0.01) return "$" + v.toFixed(4);
-  return "$" + v.toPrecision(3);
-}
+const cls = (v) => (v > 0 ? "gain" : v < 0 ? "loss" : "");
 const pctOf = (x) => (x === null || x === undefined ? "—" : Math.round(x * 100) + "%");
 const pctMove = (x) => { if (x === null || x === undefined) return "—"; const v = x * 100; return (v >= 0 ? "+" : "") + v.toFixed(Math.abs(v) < 10 || (Math.abs(v) > 99 && Math.abs(v) < 100) ? 1 : 0) + "%"; };
 const day = (d) => (d ? new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }) : "—");
 const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const tokName = (p) => esc(p.symbol || p.mint.slice(0, 6));
+const tok = (p) => esc(p.symbol || p.mint.slice(0, 6));
 
 // ---------- receipts ----------
-// Number receipts so each token's requests sit together (then a token's trades read as one range).
 function orderReceipts(a) {
   const byId = new Map(a.receipts.map((r) => [r.id, r]));
   const order = [];
-  const add = (id) => { if (id && byId.has(id) && !order.includes(byId.get(id))) order.push(byId.get(id)); };
+  const add = (id) => { const r = id && byId.get(id); if (r && !order.includes(r)) order.push(r); };
   a.headline.receipts.forEach(add);
+  add(a.holdingsReceipt);
   add(a.solNow?.receipt);
+  for (const l of a.losses) { l.priceReceipts.forEach(add); l.trades?.receipts.forEach(add); l.signs.forEach((s) => s.receipts.forEach(add)); l.today.forEach((t) => add(t.receipt)); add(l.avoid?.receipt); }
   for (const p of a.positions) { p.priceReceipts.forEach(add); p.trades.receipts.forEach(add); add(p.avoid?.receipt); }
   a.receipts.forEach((r) => add(r.id));
   a.receipts = order;
@@ -48,19 +42,17 @@ function makeRef(a) {
   return (ids) => {
     const n = [...new Set((Array.isArray(ids) ? ids : [ids]).map((id) => idx.get(id)).filter(Boolean))].sort((x, y) => x - y);
     if (!n.length) return "";
-    // Collapse runs: [3,4,5,9] -> 3–5, 9
     const parts = [];
     for (let i = 0; i < n.length; i++) {
       let j = i;
       while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
-      parts.push(j > i ? `<a href="#rc-${n[i]}" data-receipt>${n[i]}–${n[j]}</a>` : `<a href="#rc-${n[i]}" data-receipt>${n[i]}</a>`);
+      parts.push(`<a href="#rc-${n[i]}" data-receipt>${j > i ? `${n[i]}–${n[j]}` : n[i]}</a>`);
       i = j;
     }
-    const shown = parts.length > 3 ? [...parts.slice(0, 2), `+${parts.length - 2} more`] : parts;
-    return `<sup>[${shown.join(", ")}]</sup>`;
+    const shown = parts.length > 3 ? [...parts.slice(0, 2), `+${parts.length - 2}`] : parts;
+    return `<sup class="rc">[${shown.join(",")}]</sup>`;
   };
 }
-
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-receipt]");
   if (!a) return;
@@ -69,116 +61,178 @@ document.addEventListener("click", (e) => {
   if (!li) return;
   li.closest("details").open = true;
   li.scrollIntoView({ behavior: "smooth", block: "center" });
-  li.style.background = "var(--flag-bg)";
-  setTimeout(() => (li.style.background = ""), 1600);
 });
 
-// ---------- the result ----------
+const TAG = {
+  visible: `<span class="av-tag warning">visible on the day you bought</span>`,
+  not_seen: `<span class="av-tag neutral">not seen</span>`,
+  cant_check: `<span class="av-tag neutral">can't check</span>`,
+};
+
+// ---------- the report ----------
 function render(a) {
   orderReceipts(a);
   const ref = makeRef(a);
   const h = a.headline;
+  if (a.empty) {
+    return `<div class="av-card"><p class="av-label">Nothing to look back on</p><p>CoinGecko has no token trades or holdings on record for this wallet on Solana.${ref(h.receipts)}</p>
+      <p class="muted prose">It may be new, hold only SOL, or trade in ways CoinGecko does not index.</p></div>` + receiptsBlock(a);
+  }
   let html = "";
 
-  if (a.empty) {
-    return `<article class="card"><h2>Nothing to look back on</h2><p>CoinGecko has no token trades on record for <span class="addr">${esc(a.wallet)}</span> on Solana.${ref(h.receipts)}</p>
-      <p class="note">It may be a new wallet, a wallet that only holds SOL, or one whose trades CoinGecko does not index. Data provided by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko</a>.</p></article>` + receiptsBlock(a);
-  }
-
   // 1. Headline
-  html += `<article class="card"><h2>The headline</h2><div class="addr">${esc(a.wallet)} · checked ${when(a.asOf)}</div>
-    <div class="tiles">
-      <div class="tile"><div class="k">Profit and loss on meme tokens</div><div class="v ${cls(h.totalUsd)}">${signed(h.totalUsd)}${ref(h.receipts)}</div><div class="s">${signed(h.realizedUsd)} taken · ${signed(h.unrealizedUsd)} on paper</div></div>
-      <div class="tile"><div class="k">Tokens traded</div><div class="v">${h.tokensTraded.toLocaleString()}${ref(h.receipts)}</div><div class="s">${usd(h.putInUsd)} put in · ${usd(h.takenOutUsd)} taken out</div></div>
-      <div class="tile"><div class="k">Ended in profit</div><div class="v">${h.inProfit.toLocaleString()} <span class="muted" style="font-size:1rem;font-weight:400">of ${h.tokensTraded.toLocaleString()}</span>${ref(h.receipts)}</div><div class="s">${h.inLoss.toLocaleString()} ended in a loss</div></div>
-    </div>`;
-  const notes = [];
-  if (h.excluded.length) notes.push(`Left out as not meme tokens: ${h.excluded.map((x) => esc(x.symbol || x.address.slice(0, 6))).join(", ")}. CoinGecko's wallet-wide figure including them is ${signed((h.walletWide.realizedUsd ?? 0) + (h.walletWide.unrealizedUsd ?? 0))}.`);
-  if (h.partial) notes.push(`This wallet has traded ${h.walletWide.totalTokens?.toLocaleString()} tokens; the counts above cover the first ${h.tokensRead.toLocaleString()} CoinGecko returned.`);
-  notes.push(`"Taken" is realized profit from sales; "on paper" is the change in value of tokens still held, at today's price.`);
-  html += `<p class="note">${notes.join(" ")}</p></article>`;
+  html += `<div class="av-card"><p class="av-label">The headline</p><div class="addr">${esc(a.wallet)} · checked ${when(a.asOf)}</div>
+    <div class="av-stats" style="margin-top:12px">
+      <div class="av-stat"><div class="num ${cls(h.totalUsd)}">${signed(h.totalUsd)}${ref(h.receipts)}</div><div class="cap">Profit and loss on meme tokens</div><div class="sub">${signed(h.realizedUsd)} realized · ${signed(h.unrealizedUsd)} unrealized</div></div>
+      <div class="av-stat"><div class="num">${h.tokensTraded.toLocaleString()}</div><div class="cap">Tokens traded</div><div class="sub">${usd(h.putInUsd)} in · ${usd(h.takenOutUsd)} out</div></div>
+      <div class="av-stat"><div class="num">${h.inProfit.toLocaleString()}</div><div class="cap">Ended in profit</div></div>
+      <div class="av-stat"><div class="num">${h.inLoss.toLocaleString()}</div><div class="cap">Ended in a loss</div></div>
+    </div>
+    <p class="faint prose">Figures are CoinGecko's own, shown as given: realized is profit or loss on sales; unrealized is the change in value of tokens still held, at today's price. SOL, staked SOL and stablecoins are left out${h.excluded.length ? ` (${h.excluded.map((x) => esc(x.symbol || x.address.slice(0, 6))).join(", ")})` : ""}; CoinGecko's wallet-wide figure including them is ${signed((h.walletWide.realizedUsd ?? 0) + (h.walletWide.unrealizedUsd ?? 0))}.${h.partial ? ` This wallet has traded ${h.walletWide.totalTokens?.toLocaleString()} tokens; counts cover the first ${h.tokensRead.toLocaleString()}.` : ""}</p></div>`;
 
-  // 2. Against SOL
-  const ps = a.positions;
-  html += `<article class="card"><h2>Against simply holding SOL</h2>`;
-  if (a.totals) {
-    const t = a.totals;
-    const solIds = a.solNow ? [a.solNow.receipt] : [];
-    html += `<p class="big-compare">Your trades: <b>${usd(t.yoursUsd)}</b>. Same money in SOL on the same days: <b>${usd(t.solUsd)}</b>${ref(solIds)}.</p>
-      <p class="muted">Across ${t.positionsCompared} of the wallet's biggest positions (${usd(t.spentUsd)} put in), ${t.positionsAheadOfSol} did better than SOL would have. Each row's receipts are in the table below. "Your trades" is what the sales brought in plus anything unsold at today's price. The SOL side sells the same share on the same days. <a href="#/how">Method</a>.</p>`;
-  } else {
-    html += `<p class="muted">— No position could be compared in full (see the notes below).</p>`;
-  }
-  const comp = ps.filter((p) => p.sol && p.sol.yoursUsd !== null);
-  if (comp.length) {
-    const max = Math.max(...comp.flatMap((p) => [p.sol.yoursUsd, p.sol.solUsd]), 1);
-    html += `<div class="legend"><span><i style="background:var(--s-yours)"></i>Your trades</span><span><i style="background:var(--s-sol)"></i>Same money in SOL</span></div><div class="bars" id="bars">`;
-    comp.forEach((p, i) => {
-      html += `<div class="lbl" title="${esc(p.name || "")}">${tokName(p)}${p.trades.complete ? "" : "*"}</div>
-        <div class="pair" data-i="${i}"><div class="bar" style="width:${(p.sol.yoursUsd / max) * 100}%;background:var(--s-yours)"></div><div class="bar" style="width:${(p.sol.solUsd / max) * 100}%;background:var(--s-sol)"></div>
-        <div class="row-val">${usd(p.sol.yoursUsd)} vs ${usd(p.sol.solUsd)}</div></div>`;
-    });
-    html += `<div class="tip" id="tip" hidden></div></div>`;
-  }
-  html += `<div class="table-wrap"><table><thead><tr><th>Token</th><th class="num">Put in</th><th class="num">Your trades</th><th class="num">Same money in SOL</th><th class="num">Difference</th></tr></thead><tbody>`;
-  for (const p of ps) {
-    if (!p.sol || p.sol.yoursUsd === null) { html += `<tr><td class="tok">${tokName(p)}</td><td class="num">${usd(p.pnl.buyUsd)}${ref(p.pnlReceipt)}</td><td colspan="3" class="muted">— not compared†</td></tr>`; continue; }
-    const d = p.sol.yoursUsd - p.sol.solUsd;
-    const ids = [...p.trades.receipts, ...p.priceReceipts];
-    html += `<tr><td class="tok">${tokName(p)}${p.trades.complete ? "" : "*"}</td><td class="num">${usd(p.sol.spentUsd)}${ref(p.trades.receipts)}</td><td class="num">${usd(p.sol.yoursUsd)}${ref(ids)}</td><td class="num">${usd(p.sol.solUsd)}${ref([...p.trades.receipts, a.solNow?.receipt])}</td><td class="num ${cls(d)}">${signed(d)}</td></tr>`;
-  }
-  html += `</tbody></table></div>`;
-  const partial = ps.filter((p) => !p.trades.complete && p.sol);
-  if (partial.length) html += `<p class="note">* Not every trade was found, so this row is left out of the totals: ${partial.map((p) => `${tokName(p)}: ${esc(p.notes[0] || "")}`).join(" ")}</p>`;
-  const skipped = ps.filter((p) => !p.sol || p.sol.yoursUsd === null);
-  if (skipped.length) html += `<p class="note">† ${skipped.map((p) => `${tokName(p)}: ${esc(p.notes[0] || "not enough data to compare.")}`).join(" ")}</p>`;
-  const transfer = ps.filter((p) => p.trades.complete && p.sol?.unmatchedSellTokens > 0);
-  if (transfer.length) html += `<p class="note">${transfer.map(tokName).join(", ")}: the wallet sold more than its own buys (the rest arrived by transfer), so only the part of each sale covered by its buys is counted, on both sides.</p>`;
-  html += `</article>`;
+  // 2. Per token, losers first
+  const losers = a.tokens.filter((t) => t.totalUsd < 0), winners = a.tokens.filter((t) => t.totalUsd >= 0);
+  const row = (t) => `<div class="av-row ${t.totalUsd < 0 ? "critical" : "ok"}"><span class="row-main"><span class="row-sym">${tok(t)}</span> <span class="faint">${esc(t.name || "")}</span></span><span class="row-fig ${cls(t.totalUsd)}">${signed(t.totalUsd)}${ref(t.receipt)}</span><span class="row-sub">${signed(t.realizedUsd)} realized · ${t.unrealizedUsd === null ? "nothing held" : signed(t.unrealizedUsd) + " unrealized"} · ${usd(t.buyUsd)} put in</span></div>`;
+  html += `<div class="av-card"><p class="av-label">Profit and loss per token · losses first</p>`;
+  if (losers.length) {
+    html += `<div class="av-rows">${losers.slice(0, 15).map(row).join("")}</div>`;
+    if (losers.length > 15) html += `<details class="more"><summary>${losers.length - 15} more losses</summary><div class="av-rows">${losers.slice(15).map(row).join("")}</div></details>`;
+  } else html += `<p class="muted">No token ended in a loss.</p>`;
+  if (winners.length) html += `<details class="more"><summary>${winners.length} token${winners.length > 1 ? "s" : ""} ended in profit or even</summary><div class="av-rows">${winners.slice().reverse().map(row).join("")}</div></details>`;
+  if (a.tokensListedCapped) html += `<p class="faint">Only the first ${a.tokens.length} tokens are listed.</p>`;
+  html += `</div>`;
 
-  // 3. Timing
-  html += `<article class="card"><h2>Timing</h2><p class="muted">The highest daily price after the wallet's first buy, against its average sell price.</p><div class="table-wrap"><table><thead><tr><th>Token</th><th>First buy</th><th class="num">Later peak</th><th class="num">Average sell</th><th class="num">Sold at</th><th class="num">Now vs peak</th></tr></thead><tbody>`;
-  for (const p of ps) {
-    const t = p.timing;
-    if (!t) { html += `<tr><td class="tok">${tokName(p)}</td><td colspan="5">—</td></tr>`; continue; }
-    html += `<tr><td class="tok">${tokName(p)}</td><td>${day(t.firstBuyDay)}${ref(p.trades.receipts)}</td><td class="num">${price(t.peak?.priceUsd)}<div class="muted">${day(t.peak?.day)}</div>${ref(p.priceReceipts)}</td>
-      <td class="num">${p.pnl.sellCount ? price(p.pnl.avgSellPriceUsd) + ref(p.pnlReceipt) : "no sales"}</td><td class="num">${p.pnl.sellCount ? pctOf(t.sellShareOfPeak) + " of peak" : "—"}</td><td class="num">${pctMove(t.nowFromPeak)}${ref(p.priceReceipts)}</td></tr>`;
+  // 3. Losses: what was visible on the day you bought
+  html += `<div class="av-card"><p class="av-label">Your biggest losses · what was visible on the day you bought</p>`;
+  const dated = a.losses.filter((l) => l.firstBuy);
+  if (!a.losses.length) html += `<p class="muted">No losses to look at.</p>`;
+  else {
+    html += `<p class="prose muted">The ${a.losses.length} biggest of ${a.lossesTotal} losses, examined in depth. Each sign uses only data dated before the day of the first purchase; a sign without such data is marked "can't check", never counted.</p>`;
+    if (dated.length) {
+      const pats = a.patterns;
+      html += `<div class="av-callout ${pats.some((p) => p.visible > 0) ? "warning" : ""}"><p class="av-label" style="margin:0 0 4px">Repeated signs</p><ul class="pattern-list">${pats.map((p) => `<li class="${p.visible ? "" : "zero"}">${esc(p.sentence)}</li>`).join("")}</ul></div>`;
+    }
+    for (const l of a.losses) html += lossBlock(l, ref);
   }
-  html += `</tbody></table></div><ul>${ps.filter((p) => p.timing).map((p) => `<li><b>${tokName(p)}</b>: ${esc(p.timingText)}</li>`).join("")}</ul>
-    <p class="note">Daily prices miss moves inside a day, so a sale can land above the highest daily price.</p></article>`;
+  html += `</div>`;
 
-  // 4. Warning signs and records
-  html += `<article class="card"><h2>Warning signs and records</h2><p class="muted">AVOID.NET's sourced page for each token, if it has one, and Sentinel's measured warning signs as they stood the day before the wallet's first buy.</p><ul class="records">`;
-  for (const p of ps) {
-    let r = `<li><div class="rec-head"><b>${tokName(p)}</b>`;
-    if (p.avoid) {
-      const low = p.avoid.trustScore !== null && p.avoid.trustScore <= 30;
-      r += `<a href="${esc(p.avoid.url)}" rel="noopener">AVOID.NET page</a>${p.avoid.trustScore !== null ? ` <span class="tag ${low ? "low" : p.avoid.trustScore >= 70 ? "ok" : ""}">trust score ${p.avoid.trustScore}/100</span>` : ""}${ref(p.avoid.receipt)}`;
-    } else r += `<span class="muted">No AVOID.NET page</span>`;
-    r += ` · <a href="${SENTINEL}${esc(p.mint)}" rel="noopener">Sentinel brief now →</a></div>`;
-    if (p.signals) {
-      const measured = p.signals.results.filter((s) => s.value !== null);
-      const fired = measured.filter((s) => s.fired);
-      r += `<div class="note">The day before the first buy (${day(p.signals.measuredOn)}): ${fired.length ? `${fired.length} of ${measured.length} measured signs had fired.` : measured.length ? `none of ${measured.length} measured signs had fired.` : "not enough price history to measure."}${measured.length ? ref(p.signals.receipts) : ""}</div>`;
-      if (measured.length) r += `<ul>${measured.map((s) => `<li>${s.fired ? "● " : ""}${esc(s.label)}: ${pctMove(s.value)}${s.threshold !== null ? ` (fires ${s.direction} ${pctMove(s.threshold)}; came before ${pctOf(s.hitRate)} of past collapses, also fired on ${pctOf(s.falseAlarmRate)} of tokens that did not collapse)` : ""}${s.note ? ` <span class="muted">${esc(s.note)}</span>` : ""}</li>`).join("")}</ul>`;
-    } else if (p.trades.firstBuyDay) r += `<div class="note">Bought within its first days of trading: not enough price history before the first buy to measure warning signs.</div>`;
-    html += r + `</li>`;
-  }
-  html += `</ul></article>`;
+  // 4. Current tokens
+  html += `<div class="av-card"><p class="av-label">Your current tokens</p>`;
+  if (a.holdings.length) {
+    html += `<p class="prose muted">Meme tokens this wallet holds now${ref(a.holdingsReceipt)}. Sentinel checks each against today's warning signs.</p>
+      <p><a class="av-btn primary" href="${esc(a.watchUrl)}" target="_blank" rel="noopener">Watch my current tokens in Sentinel</a></p>
+      <div class="av-table-wrap"><table class="av-table"><thead><tr><th>Token</th><th class="num">Value now</th><th>Today's status</th></tr></thead><tbody>
+      ${a.holdings.map((x) => `<tr><td>${tok(x)}</td><td class="num">${usd(x.valueUsd)}</td><td><a href="${esc(x.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief</a></td></tr>`).join("")}</tbody></table></div>`;
+  } else html += `<p class="muted">This wallet holds no meme tokens now${ref(a.holdingsReceipt)}.</p>`;
+  html += `</div>`;
 
-  // 5. Share
-  html += `<article class="card share"><h2>Share it</h2><textarea id="share" readonly>${esc(a.summaryText)}</textarea><div class="row" style="margin-top:8px"><button id="copy" type="button">Copy text</button><span id="copied" class="muted" aria-live="polite"></span></div></article>`;
+  // 5. Against SOL (secondary)
+  html += solBlock(a, ref);
+
+  // 6. Share
+  html += `<div class="av-card share-wrap"><p class="av-label">Share it</p><p class="prose muted">The card shows counts and ranges only: no address and no exact amounts.</p>
+    <canvas id="card" width="1200" height="630" aria-label="Share card preview"></canvas>
+    <div class="share-actions"><button class="av-btn primary" id="dl" type="button">Download image</button><button class="av-btn" id="copy" type="button">Copy text</button><span id="copied" class="faint" aria-live="polite"></span></div>
+    <textarea id="share" readonly aria-label="Share text">${esc(a.summaryText)}</textarea></div>`;
 
   return html + receiptsBlock(a);
 }
 
+function lossBlock(l, ref) {
+  let h = `<div class="loss-block"><div class="loss-head"><h3>${tok(l)}</h3><span class="loss">${signed(l.totalUsd)}${ref(l.pnlReceipt)}</span>`;
+  h += l.firstBuy ? `<span class="muted">first bought ${day(l.firstBuy.day)} (${usd(l.firstBuy.usd)})${ref(l.firstBuy.receipt)}</span>` : "";
+  if (l.visibleCount) h += `<span class="av-tag warning">${l.visibleCount} sign${l.visibleCount > 1 ? "s" : ""} visible on the day you bought</span>`;
+  h += `</div>`;
+  if (l.signs.length) {
+    h += `<ul class="signs">${l.signs.map((s) => `<li><div class="sign-name">${esc(s.label)} ${TAG[s.status]}${ref(s.receipts)}</div><div class="sign-detail">${s.status === "visible" ? "This sign was visible on the day you bought. " : ""}${esc(s.detail)}${s.key === "avoid_event" && l.avoidEvents.length ? `<br>${l.avoidEvents.map((e) => `${esc(e.date)}: ${esc(e.event)}${e.source_url ? ` (<a href="${esc(e.source_url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join("<br>")}` : ""}</div></li>`).join("")}</ul>`;
+  }
+  if (l.after) {
+    const m = (x) => (x ? `<b class="${cls(x.vsSol)}">${pctMove(x.vsSol)}</b>` : "—");
+    h += `<div class="after"><span class="muted">Price against SOL after the purchase${ref(l.priceReceipts)}:</span><span>7 days ${m(l.after.d7)}</span><span>30 days ${m(l.after.d30)}</span><span>to today ${m(l.after.today)}</span></div>`;
+  }
+  if (l.today.length) h += `<div class="today-box"><span class="av-tag info">today</span> <span class="faint">Known from today's data only, not counted as a sign at purchase${ref(l.today.map((t) => t.receipt))}</span><ul>${l.today.map((t) => `<li>${esc(t.text)}</li>`).join("")}</ul></div>`;
+  for (const n of l.notes) h += `<p class="faint">${esc(n)}</p>`;
+  h += `<div class="links">${l.avoid ? `<a href="${esc(l.avoid.url)}" target="_blank" rel="noopener">AVOID.NET page</a>${l.avoid.trustScore !== null ? ` <span class="av-score">${l.avoid.trustScore}<small>/100</small></span>` : ""}` : `<span class="faint">No AVOID.NET page</span>`}<a href="${esc(l.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief now</a></div></div>`;
+  return h;
+}
+
+function solBlock(a, ref) {
+  const ps = a.positions;
+  if (!ps.length) return "";
+  let html = `<div class="av-card"><p class="av-label">Against simply holding SOL · biggest positions</p>`;
+  if (a.totals) {
+    const t = a.totals;
+    html += `<p class="big-line">Your trades: <b>${usd(t.yoursUsd)}</b>. Same money in SOL on the same days: <b>${usd(t.solUsd)}</b>${ref(a.solNow ? [a.solNow.receipt] : [])}.</p>
+      <p class="prose muted">Across ${t.positionsCompared} of the ${ps.length} positions with the most money put in (${usd(t.spentUsd)}), ${t.positionsAheadOfSol} did better than SOL would have. "Your trades" is what sales brought in plus anything unsold at today's price; the SOL side sells the same share on the same days. <a href="#/how">Method</a>.</p>`;
+  } else html += `<p class="muted">— No position could be compared in full.</p>`;
+  const comp = ps.filter((p) => p.sol && p.sol.yoursUsd !== null);
+  if (comp.length) {
+    const max = Math.max(...comp.flatMap((p) => [p.sol.yoursUsd, p.sol.solUsd]), 1);
+    html += `<div class="legend"><span><i style="background:var(--c-text-secondary)"></i>Your trades</span><span><i style="background:var(--c-info)"></i>Same money in SOL</span></div><div class="bars" id="bars">`;
+    comp.forEach((p, i) => {
+      html += `<div class="lbl">${tok(p)}${p.trades.complete ? "" : "*"}</div><div class="pair" data-i="${i}"><div class="bar yours" style="width:${(p.sol.yoursUsd / max) * 100}%"></div><div class="bar sol" style="width:${(p.sol.solUsd / max) * 100}%"></div><div class="row-val">${usd(p.sol.yoursUsd)} vs ${usd(p.sol.solUsd)}</div></div>`;
+    });
+    html += `<div class="tip" id="tip" hidden></div></div>`;
+  }
+  html += `<div class="av-table-wrap" style="margin-top:12px"><table class="av-table"><thead><tr><th>Token</th><th class="num">Put in</th><th class="num">Your trades</th><th class="num">In SOL</th><th class="num">Sold at</th></tr></thead><tbody>`;
+  for (const p of ps) {
+    if (!p.sol || p.sol.yoursUsd === null) { html += `<tr><td>${tok(p)}</td><td class="num">${usd(p.pnl.buyUsd)}${ref(p.pnlReceipt)}</td><td colspan="3" class="muted">— not compared†</td></tr>`; continue; }
+    html += `<tr><td>${tok(p)}${p.trades.complete ? "" : "*"}</td><td class="num">${usd(p.sol.spentUsd)}${ref(p.trades.receipts)}</td><td class="num">${usd(p.sol.yoursUsd)}${ref([...p.trades.receipts, ...p.priceReceipts])}</td><td class="num">${usd(p.sol.solUsd)}${ref([a.solNow?.receipt])}</td><td class="num">${p.pnl.sellCount && p.timing ? pctOf(p.timing.sellShareOfPeak) + " of peak" : "—"}${ref(p.priceReceipts)}</td></tr>`;
+  }
+  html += `</tbody></table></div>`;
+  const notes = ps.filter((p) => !p.trades.complete || !p.sol).map((p) => `${tok(p)}: ${esc(p.notes[0] || "not enough data.")}`);
+  if (notes.length) html += `<p class="faint">* / † ${notes.join(" ")}</p>`;
+  html += `<p class="faint">"Sold at" is CoinGecko's average sell price against the highest daily price after the first buy; daily prices miss moves within a day.</p></div>`;
+  return html;
+}
+
 function receiptsBlock(a) {
-  let h = `<details class="receipts card"><summary>${a.receipts.length} receipts · ${a.cost.coingeckoCalls} new CoinGecko requests${a.cost.coingeckoFromCache ? `, ${a.cost.coingeckoFromCache} reused from the last few hours` : ""}</summary><ol>`;
+  let h = `<details class="receipts av-card"><summary>${a.receipts.length} receipts · ${a.cost.coingeckoCalls} new CoinGecko requests${a.cost.coingeckoFromCache ? `, ${a.cost.coingeckoFromCache} reused` : ""} · ${a.cost.seconds}s</summary><ol>`;
   a.receipts.forEach((r, i) => (h += `<li id="rc-${i + 1}">${esc(r.source)} · ${esc(r.endpoint)} · ${esc(r.fetchedAt)}<br>${esc(r.url)}<br>sha256 ${esc(r.bodySha256)}</li>`));
-  return h + `</ol></details><p class="muted">Data provided by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko</a>. Not financial advice.</p>`;
+  return h + `</ol></details><p class="faint">Data provided by <a href="https://www.coingecko.com/en/api">CoinGecko</a>. Not financial advice.</p>`;
+}
+
+// ---------- share card (canvas → PNG): counts and ranges only ----------
+async function drawCard(a) {
+  const c = $("#card");
+  if (!c) return;
+  try { await document.fonts.ready; } catch { /* fonts optional */ }
+  const g = c.getContext("2d");
+  const W = c.width, H = c.height;
+  g.fillStyle = "#0a0a0a"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "rgba(255,255,255,0.05)";
+  for (let x = 11; x < W; x += 22) for (let y = 11; y < H; y += 22) g.fillRect(x, y, 2, 2);
+  g.strokeStyle = "#52525b"; g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeRect(30, 30, W - 60, H - 60); g.setLineDash([]);
+  const mono = (size, weight = 500) => `${weight} ${size}px "Geist Mono", ui-monospace, Menlo, monospace`;
+  g.font = mono(22, 600);
+  g.fillStyle = "#f4f4f5"; g.fillText("AVOID.NET", 70, 92);
+  g.fillStyle = "#8b8b93"; g.fillText(" / ", 70 + g.measureText("AVOID.NET").width, 92);
+  g.fillStyle = "#d4d4d8"; g.fillText("WALLET HINDSIGHT", 70 + g.measureText("AVOID.NET / ").width, 92);
+  const lines = a.share.lines.filter((l) => !/^Data by CoinGecko/.test(l));
+  const wrap = (text, x, y, max, lh) => {
+    let line = "";
+    for (const w of text.split(" ")) {
+      const t = line ? line + " " + w : w;
+      if (g.measureText(t).width > max && line) { g.fillText(line, x, y); y += lh; line = w; } else line = t;
+    }
+    g.fillText(line, x, y); return y + lh;
+  };
+  g.fillStyle = "#f4f4f5"; g.font = mono(44, 600);
+  let y = wrap(lines[0] || "", 70, 170, W - 140, 54);
+  g.font = mono(26, 400);
+  for (const l of lines.slice(1)) { g.fillStyle = /already|AVOID\.NET (had|already)/.test(l) ? "#f59e0b" : "#d4d4d8"; y = wrap(l, 70, y + 16, W - 140, 36); }
+  g.fillStyle = "#a1a1aa"; g.font = mono(20, 400);
+  g.fillText("Data by CoinGecko API · wallet-hindsight-production.up.railway.app", 70, H - 64);
 }
 
 function wire(a) {
+  drawCard(a);
+  $("#dl")?.addEventListener("click", () => {
+    const link = document.createElement("a");
+    link.download = "wallet-hindsight.png";
+    link.href = $("#card").toDataURL("image/png");
+    link.click();
+  });
   $("#copy")?.addEventListener("click", async () => {
     const t = $("#share");
     try { await navigator.clipboard.writeText(t.value); $("#copied").textContent = "Copied."; }
@@ -192,11 +246,10 @@ function wire(a) {
     if (!pair) { tip.hidden = true; return; }
     const p = comp[Number(pair.dataset.i)];
     const d = p.sol.yoursUsd - p.sol.solUsd;
-    tip.innerHTML = `<b>${tokName(p)}</b><br>Put in ${usd(p.sol.spentUsd)}<br>Your trades ${usd(p.sol.yoursUsd)}<br>Same money in SOL ${usd(p.sol.solUsd)}<br><span class="${cls(d)}">${signed(d)}</span> against SOL`;
+    tip.innerHTML = `<b>${tok(p)}</b><br>Put in ${usd(p.sol.spentUsd)}<br>Your trades ${usd(p.sol.yoursUsd)}<br>Same money in SOL ${usd(p.sol.solUsd)}<br><span class="${cls(d)}">${signed(d)}</span> against SOL`;
     tip.hidden = false;
     const box = bars.getBoundingClientRect();
-    const x = Math.min(e.clientX - box.left + 12, box.width - 200);
-    tip.style.left = Math.max(0, x) + "px";
+    tip.style.left = Math.max(0, Math.min(e.clientX - box.left + 12, box.width - 200)) + "px";
     tip.style.top = e.clientY - box.top + 12 + "px";
   });
   bars.addEventListener("mouseleave", () => (tip.hidden = true));
@@ -211,7 +264,7 @@ async function analyse(wallet) {
   const ticket = ++current;
   const btn = $("#form button"); btn.disabled = true;
   const started = Date.now();
-  let delay = 1200;
+  let delay = 1000;
   try {
     for (;;) {
       const r = await fetch(`/api/analysis?wallet=${encodeURIComponent(wallet)}`);
@@ -220,10 +273,10 @@ async function analyse(wallet) {
       if (r.status === 200 && body.status === "done") { out.innerHTML = render(body.analysis); wire(body.analysis); return; }
       if (r.status !== 202) throw new Error(body.error || `Request failed (${r.status})`);
       const secs = Math.round((Date.now() - started) / 1000);
-      out.innerHTML = `<div class="card progress"><span class="spinner" aria-hidden="true"></span><div><div>${esc(body.progress || "Working…")}</div><div class="muted">${secs}s so far. A first look at a busy wallet can take up to a minute.</div></div></div>`;
+      out.innerHTML = `<div class="av-card progress"><span class="spinner" aria-hidden="true"></span><div><div>${esc(body.progress || "Working…")}</div><div class="faint">${secs}s so far · usually under 30 seconds</div></div></div>`;
       await new Promise((res) => setTimeout(res, delay));
-      delay = Math.min(delay * 1.15, 3000);
-      if (Date.now() - started > 5 * 60_000) throw new Error("This is taking too long. Try again in a few minutes.");
+      delay = Math.min(delay * 1.15, 2500);
+      if (Date.now() - started > 3 * 60_000) throw new Error("This is taking too long. Try again in a few minutes.");
     }
   } catch (err) {
     if (ticket === current) out.innerHTML = `<p class="error">${esc(err.message)}</p>`;
@@ -231,10 +284,17 @@ async function analyse(wallet) {
     if (ticket === current) btn.disabled = false;
   }
 }
+$("#form").addEventListener("submit", (e) => { e.preventDefault(); location.hash = `#/?wallet=${encodeURIComponent($("#wallet").value.trim())}`; });
 
-$("#form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  location.hash = `#/?wallet=${encodeURIComponent($("#wallet").value.trim())}`;
+// Phantom: read-only. Only the public address is requested; nothing is ever signed.
+$("#connect").addEventListener("click", async () => {
+  const note = $("#wallet-note");
+  const provider = window.phantom?.solana ?? window.solana;
+  if (!provider?.isPhantom) { note.innerHTML = `Phantom was not found in this browser. <a href="https://phantom.app/" target="_blank" rel="noopener">Get Phantom</a>, or paste an address.`; return; }
+  try {
+    const { publicKey } = await provider.connect();
+    location.hash = `#/?wallet=${encodeURIComponent(publicKey.toString())}`;
+  } catch (err) { note.textContent = err?.message || "Could not connect."; }
 });
 
 // ---------- How it works (limits come from the server, not typed here) ----------
@@ -242,46 +302,39 @@ async function renderHow() {
   const el = $("#how-body");
   if (el.dataset.done) return;
   let L = null;
-  try { const h = await (await fetch("/api/health")).json(); L = h.limits; if (h.demoWallet) DEMO = h.demoWallet; } catch { /* shown as — */ }
+  try { const h = await (await fetch("/api/health")).json(); L = h.limits; } catch { /* shown as — */ }
   const n = (k) => (L && L[k] !== undefined ? String(L[k]) : "—");
   el.innerHTML = `
-  <h2>The headline</h2>
-  <p>Profit and loss comes from CoinGecko's wallet profit-and-loss endpoint, which lists every token the wallet has traded with its realized result (from sales) and unrealized result (tokens still held, at today's price). Hindsight reads up to ${n("pnlPages")} pages of 300 tokens. SOL, staked SOL and stablecoins are left out because they are what a wallet trades <i>with</i>; they are listed under the headline, with CoinGecko's wallet-wide figure that includes them. A token "ended in profit" when realized plus unrealized is above zero.</p>
-  <h2>Which positions are studied</h2>
-  <p>The ${n("positions")} tokens the wallet put the most money into (total USD spent on buys). That is where the wallet's money actually went, so it says the most about how the trading went. Tokens that only arrived by airdrop or transfer have no money put in and are not picked.</p>
-  <h2>Against simply holding SOL</h2>
-  <dl class="method">
-    <dt>Your trades</dt><dd>Every buy and sell of the token, from CoinGecko's wallet-trades endpoint. The result is what the sales brought in plus any tokens bought and not sold, valued at today's daily price (whether they are still in this wallet or were moved elsewhere).</dd>
-    <dt>Same money in SOL</dt><dd>Each buy's USD instead buys SOL at CoinGecko's daily SOL price for that date. Each time the wallet sold a share of the tokens it held (say 40%), the SOL side sells the same share of its SOL on the same date. Whatever SOL is left is valued at today's SOL price. Both sides are therefore exposed for the same days, and the comparison is like for like.</dd>
-    <dt>Sales of transferred tokens</dt><dd>If a wallet sells more of a token than its own buys (the rest arrived by transfer), only the part of each sale covered by its buys is counted, on both sides.</dd>
-    <dt>Left out</dt><dd>Trades CoinGecko marks as anomalous. Positions where not every buy and sell could be found are shown with a * and kept out of the totals.</dd>
+  <h2>Profit and loss, losses first</h2>
+  <p>From CoinGecko's wallet profit-and-loss endpoint, shown as given: realized profit or loss on sales and unrealized change on tokens still held, per token, worst first. Hindsight reads up to ${n("pnlPages")} pages of 300 tokens and lists up to ${n("tokensListed")}. SOL, staked SOL and stablecoins are left out (they are what a wallet trades <i>with</i>) and named under the headline.</p>
+  <h2>What was visible on the day you bought</h2>
+  <p>The ${n("losses")} biggest losses are examined in depth. The day of the first purchase comes from CoinGecko's wallet-trades endpoint. Each sign uses only data dated <b>before</b> that day (up to the day before). When no such data exists, the sign is marked "can't check" and is never counted.</p>
+  <dl>
+    <dt>Holder count falling</dt><dd>Change in holders over the 14 days before (CoinGecko holders chart). Fires at Sentinel's measured threshold for this sign. CoinGecko's holder history does not reach back to every token's launch.</dd>
+    <dt>Price already falling against SOL</dt><dd>Price move minus SOL's move over the 14 days before, from daily prices. Fires at Sentinel's measured threshold.</dd>
+    <dt>Liquidity being pulled</dt><dd>Liquidity removed against added in the 30 days before, in the pool of the first buy (CoinGecko liquidity events). These exist only from 24 June 2026 and only for some exchanges; otherwise "can't check". No measured threshold exists, so it counts only when more was removed than added.</dd>
+    <dt>AVOID.NET recorded an event</dt><dd>An event on the token's AVOID.NET timeline with an exact date in the 30 days before. Events dated only to a month or a year are not counted.</dd>
+    <dt>AVOID.NET page already existed</dt><dd>The page's creation date is before the purchase day.</dd>
   </dl>
+  <p>Thresholds and their measured rates come from <a href="https://long-tail-ledger-production.up.railway.app/">Long Tail Ledger</a>'s study, the same file Sentinel uses. Also shown: the price against SOL 7 and 30 days after the purchase, and to today. Facts known only from today's data (top-10 share, mint or freeze authority, developer share) are labelled <span class="av-tag info">today</span> and never counted as signs that were there when you bought. The repeated-signs summary counts dated signs only.</p>
+  <h2>Against simply holding SOL</h2>
+  <p>For the ${n("positions")} positions with the most money put in: each buy's USD instead buys SOL at that date's daily SOL price; each time the wallet sold a share of its tokens, the SOL side sells the same share on the same date; what is left is valued today. Sales of tokens that arrived by transfer count only for the part covered by the wallet's own buys, on both sides. Trades CoinGecko marks as anomalous are left out, and positions where not every trade was found are kept out of the totals.</p>
   <h2>Reading trades</h2>
-  <p>CoinGecko returns a wallet's trades at most 30 days at a time. Hindsight starts three days before the token's first daily price and reads forward month by month, stopping as soon as it has found every buy and sell the profit-and-loss endpoint counts. To keep the cost down it reads at most ${n("windowsPerToken")} months per token (plus ${n("windowsBefore")} earlier months if buys are still missing), ${n("pagesPerWindow")} pages of 300 trades per month, ${n("tradeCalls")} trade requests per analysis, and gives up on a token after ${n("emptyWindowsToGiveUp")} months with no trades at all.</p>
-  <h2>Timing</h2>
-  <p>Daily prices come from CoinGecko's market chart when the token is listed on CoinGecko, otherwise from the daily candles of its main on-chain pool (closing price). The later peak is the highest daily price from the first buy to today. The average sell price is CoinGecko's own figure for the wallet. Daily prices miss moves inside a day, so a sale can land above the highest daily price.</p>
-  <h2>Warning signs and records</h2>
-  <p>For each token: AVOID.NET's page and trust score (0-100) if AVOID.NET has one, found by token address. The warning signs are AVOID Sentinel's measured signs, using only the prices up to the day before the wallet's first buy. Their thresholds and rates come from <a href="https://long-tail-ledger-production.up.railway.app/" rel="noopener">Long Tail Ledger</a>'s study of past Solana meme tokens. The holder-count sign is not shown because holder history before a past date is not available. Each token links to its <a href="https://avoid-sentinel-production.up.railway.app/" rel="noopener">Sentinel</a> brief for today.</p>
-  <h2>What one analysis costs</h2>
-  <p>Profit and loss: 1 request per page. SOL prices: 1 request. Per position: 1 token-info request, 1 price-history request, and 1 trades request per month read (fewer when the wallet traded the token soon after launch). Each result shows how many requests it made. Token and SOL prices are reused for up to a few hours; a finished analysis is kept in memory for ${n("resultMinutes")} minutes. Each visitor can run ${n("analysesPerIpPerHour")} analyses an hour.</p>
-  <h2>CoinGecko endpoints used</h2>
+  <p>CoinGecko returns a wallet's trades at most 30 days at a time. Hindsight reads forward month by month from just before the token's first daily price and stops as soon as it has what it needs: the first buy for a loss, or every buy and sell for a SOL comparison. Caps: ${n("windowsPerToken")} months per token, ${n("pagesPerWindow")} pages of 300 trades per month, ${n("tradeCalls")} trade requests per analysis; a token with no trades in its first ${n("emptyWindowsToGiveUp")} months is read again from two months before the wallet's earliest buy found elsewhere.</p>
+  <h2>Cost and speed</h2>
+  <p>One analysis: 1 request per PnL page, 1 for holdings, 1 for SOL's prices, and per token studied: token info, price history, holder history, trade months read and, for recent purchases, liquidity events. Each report shows its own count and time. Token and SOL prices are reused for a few hours (never over 24); a finished report stays in memory for ${n("resultMinutes")} minutes; each visitor can run ${n("analysesPerIpPerHour")} an hour.</p>
+  <h2>CoinGecko endpoints</h2>
   <ul>
-    <li><code>/onchain/wallets/{wallet}/pnl</code>: profit and loss per token</li>
-    <li><code>/onchain/networks/solana/wallets/{wallet}/trades</code> with <code>token</code>, <code>from</code>, <code>to</code>: buys and sells</li>
-    <li><code>/onchain/networks/solana/tokens/{token}/info</code>: whether the token is listed on CoinGecko</li>
-    <li><code>/coins/{id}/market_chart</code>: daily prices for listed tokens and for SOL</li>
-    <li><code>/onchain/networks/solana/tokens/{token}/ohlcv/day</code>: daily candles for tokens not listed</li>
+    <li><code>/onchain/wallets/{wallet}/pnl</code> · <code>/onchain/wallets/{wallet}/balances</code></li>
+    <li><code>/onchain/networks/solana/wallets/{wallet}/trades</code> (token, from, to)</li>
+    <li><code>/onchain/networks/solana/tokens/{token}/info</code> · <code>…/holders_chart</code> · <code>…/ohlcv/day</code></li>
+    <li><code>/onchain/networks/solana/pools/{pool}/liquidity_events</code></li>
+    <li><code>/coins/{id}/market_chart</code> (listed tokens and SOL)</li>
   </ul>
-  <p>AVOID.NET: <code>/api/v1/lookup</code> and <code>/api/v1/investigations/{slug}</code>.</p>
-  <h2>Limits</h2>
-  <ul>
-    <li>Only Solana, and only trades CoinGecko indexes. Transfers between a person's own wallets are not trades.</li>
-    <li>Fees and network costs are not included on either side.</li>
-    <li>This is hindsight: it describes what happened, not what anyone should have done or will do next. Not financial advice.</li>
-  </ul>
-  <h2>Privacy</h2>
-  <p>The wallets you look up are not saved to disk or written to logs. A finished analysis stays in the server's memory for ${n("resultMinutes")} minutes so a reload is free, then it is dropped. Only token and SOL price data is cached on disk, and never for more than 24 hours.</p>
-  <p>Source: <a href="https://github.com/chadjective/wallet-hindsight" rel="noopener">github.com/chadjective/wallet-hindsight</a> (MIT).</p>`;
+  <p>AVOID.NET: <code>/api/v1/lookup</code>, <code>/api/v1/investigations/{slug}</code>.</p>
+  <h2>Limits and privacy</h2>
+  <p>Solana only, and only what CoinGecko indexes. Fees are not counted. It describes what happened; it is not a prediction and not financial advice. Wallets you look up are not written to disk or logs; a report stays in server memory for an hour, then it is dropped. The API key stays on the server. Connecting Phantom only reads your public address.</p>
+  <p>Source: <a href="https://github.com/chadjective/wallet-hindsight">github.com/chadjective/wallet-hindsight</a> (MIT).</p>`;
   el.dataset.done = "1";
 }
 
@@ -290,7 +343,7 @@ function route() {
   const [path, query] = location.hash.replace(/^#/, "").split("?");
   const view = path === "/how" ? "how" : "home";
   document.querySelectorAll("[data-view]").forEach((s) => (s.hidden = s.dataset.view !== view));
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
+  document.querySelectorAll(".av-nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
   if (view === "home") { const w = new URLSearchParams(query ?? "").get("wallet"); if (w) analyse(w.trim()); }
   if (view === "how") renderHow();
   window.scrollTo(0, 0);

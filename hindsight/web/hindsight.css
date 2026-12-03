@@ -1,0 +1,60 @@
+/* Wallet Hindsight: layout specifics only. Colours and type come from avoid-theme.css. */
+.hero-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; margin: 14px auto 0; font-size: 13px; color: var(--c-text-muted); }
+.hero-note { text-align: center; margin-top: 10px; }
+.addr { font-size: 12px; color: var(--c-text-faint); word-break: break-all; }
+.gain { color: var(--c-ok); } .loss { color: var(--c-critical); }
+.av-stat .sub { font-size: 12px; color: var(--c-text-muted); margin-top: 2px; }
+.av-card > .av-label:first-child { margin-top: 0; }
+.av-card h2 { margin-top: 0; }
+.big-line { font-size: 1.05rem; margin: 4px 0 8px; }
+.row-main { flex: 1; min-width: 160px; }
+.row-sym { font-weight: 600; }
+.row-fig { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-sub { flex-basis: 100%; font-size: 12px; color: var(--c-text-muted); }
+details.more > summary { cursor: pointer; font-size: 13px; color: var(--c-text-muted); padding: 10px 0; }
+.loss-block { border: var(--dash); padding: 14px 16px; margin-top: 12px; border-left: 2px solid var(--c-critical); }
+.loss-head { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.loss-head h3 { margin: 0; }
+.signs { list-style: none; padding: 0; margin: 10px 0 0; }
+.signs li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 8px 0; border-top: var(--dash); font-size: 13px; }
+.signs .sign-name { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; font-weight: 500; }
+.signs .sign-detail { color: var(--c-text-muted); font-family: var(--font-sans); font-size: 13px; }
+.today-box { margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--c-border-muted); font-size: 13px; }
+.today-box ul { margin: 4px 0 0; padding-left: 18px; font-family: var(--font-sans); }
+.after { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; margin-top: 10px; }
+.after b { font-variant-numeric: tabular-nums; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; margin-top: 10px; }
+.pattern-list { margin: 0; padding-left: 18px; }
+.pattern-list li { margin: 3px 0; }
+.pattern-list li.zero { color: var(--c-text-muted); }
+/* Bars: greyscale structure, info blue for the SOL alternative. */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--c-text-muted); margin: 12px 0 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin-right: 6px; }
+.bars { display: grid; grid-template-columns: minmax(56px, max-content) 1fr; gap: 8px 12px; align-items: center; position: relative; }
+.bars .lbl { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
+.bars .pair { display: flex; flex-direction: column; gap: 2px; padding: 3px 0; border-left: 1px solid var(--c-border-subtle); }
+.bars .bar { height: 9px; min-width: 2px; }
+.bars .bar.yours { background: var(--c-text-secondary); }
+.bars .bar.sol { background: var(--c-info); }
+.bars .row-val { font-size: 11px; color: var(--c-text-muted); font-variant-numeric: tabular-nums; }
+.tip { position: absolute; pointer-events: none; background: var(--c-bg-elevated); border: 1px dashed var(--c-border); padding: 8px 10px; font-size: 12px; z-index: 3; max-width: 240px; }
+.tip[hidden] { display: none; }
+/* Share card */
+.share-wrap canvas { width: 100%; max-width: 600px; height: auto; display: block; border: var(--dash); }
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+.share-wrap textarea { width: 100%; min-height: 120px; margin-top: 10px; resize: vertical; }
+/* Receipts */
+.receipts { font-size: 11px; color: var(--c-text-muted); margin-top: 16px; }
+.receipts summary { cursor: pointer; }
+.receipts ol { padding-left: 22px; }
+.receipts li { word-break: break-all; margin: 4px 0; }
+.progress { display: flex; gap: 12px; align-items: flex-start; }
+.spinner { width: 14px; height: 14px; border: 1px dashed var(--c-text-muted); flex: none; margin-top: 4px; animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.error { color: var(--c-critical); }
+.prose h2 { font-family: var(--font-mono); }
+.prose dt { font-family: var(--font-mono); font-weight: 600; margin-top: 12px; }
+.prose dd { margin: 2px 0 0; }
+@media (max-width: 560px) { .bars .lbl { max-width: 70px; } .av-stat .num { font-size: 1.25rem; } }
+.prose code { word-break: break-all; }
+.prose ul { padding-left: 20px; }
