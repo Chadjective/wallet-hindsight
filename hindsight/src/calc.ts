@@ -120,6 +120,8 @@ export interface Trade {
   usd: number;
   anomalous: boolean;
   tx: string;
+  /** The pool the trade went through. */
+  pool: string | null;
   receiptId: string;
 }
 
@@ -134,7 +136,7 @@ export function parseTrade(raw: any, token: string, receiptId: string): Trade | 
   else return null;
   const usd = num(a.volume_in_usd);
   if (amount === null || amount <= 0 || usd === null || usd < 0) return null;
-  return { id: String(raw.id ?? a.tx_hash), time: a.block_timestamp, day: a.block_timestamp.slice(0, 10), side, tokenAmount: amount, usd, anomalous: a.is_anomalous === true, tx: String(a.tx_hash ?? ""), receiptId };
+  return { id: String(raw.id ?? a.tx_hash), time: a.block_timestamp, day: a.block_timestamp.slice(0, 10), side, tokenAmount: amount, usd, anomalous: a.is_anomalous === true, tx: String(a.tx_hash ?? ""), pool: typeof a.pool_address === "string" ? a.pool_address : null, receiptId };
 }
 
 // ---------------------------------------------------------------------------
@@ -274,3 +276,20 @@ export function usd(v: number | null): string {
   return `${s}$${a.toFixed(a >= 1 ? 0 : 2)}`;
 }
 export const signedUsd = (v: number | null) => (v === null ? "—" : (v > 0 ? "+" : "") + usd(v));
+
+// ---------------------------------------------------------------------------
+// Ranges for anything shared: never an exact amount.
+
+const BANDS = [0, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8, 2e8, 5e8, 1e9, 2e9, 5e9, 1e10];
+const short = (v: number) => (v >= 1e9 ? `$${v / 1e9}B` : v >= 1e6 ? `$${v / 1e6}M` : v >= 1e3 ? `$${v / 1e3}K` : `$${v}`);
+
+/** "a gain of $2M–$5M", "a loss of $10K–$20K", "less than $1K either way". */
+export function usdRange(v: number | null): string {
+  if (v === null || !Number.isFinite(v)) return "—";
+  const a = Math.abs(v);
+  if (a < 1e3) return "less than $1K either way";
+  let lo = BANDS[BANDS.length - 1]!, hi: number | null = null;
+  for (let i = 1; i < BANDS.length; i++) if (a < BANDS[i]!) { lo = BANDS[i - 1]!; hi = BANDS[i]!; break; }
+  const band = hi === null ? `over ${short(lo)}` : `${short(lo)}–${short(hi)}`;
+  return `${v > 0 ? "a gain" : "a loss"} of ${band}`;
+}

@@ -4,7 +4,7 @@ import { compareWithSol, headline, isMemeCandidate, parseTokenStat, parseTrade, 
 const series = (o: Record<string, number>) => new Map(Object.entries(o));
 let n = 0;
 const trade = (day: string, side: "buy" | "sell", tokenAmount: number, usdAmount: number, extra: Partial<Trade> = {}): Trade => ({
-  id: `t${n++}`, time: `${day}T12:00:00Z`, day, side, tokenAmount, usd: usdAmount, anomalous: false, tx: "x", receiptId: "r", ...extra,
+  id: `t${n++}`, time: `${day}T12:00:00Z`, day, side, tokenAmount, usd: usdAmount, anomalous: false, tx: "x", pool: null, receiptId: "r", ...extra,
 });
 
 describe("compareWithSol", () => {
