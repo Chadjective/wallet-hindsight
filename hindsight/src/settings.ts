@@ -31,6 +31,11 @@ export function settings(cwd = process.cwd()) {
 
 export function clients(cwd = process.cwd()) {
   const s = settings(cwd);
+  if (!s.apiKey) {
+    // One clear line instead of a stack trace when someone runs it without a key.
+    console.error("COINGECKO_PRO_API_KEY is not set. Copy .env.example to .env, add your CoinGecko API key, and run this again.");
+    process.exit(1);
+  }
   const cache = new DiskCache(s.cacheDir);
   return {
     /** Token and SOL data, cached on disk for at most 24 hours. */
