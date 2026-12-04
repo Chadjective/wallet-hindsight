@@ -6,7 +6,8 @@ import { CoinGecko } from "../../engine/src/coingecko.js";
 import { AvoidClient } from "../../engine/src/avoid.js";
 import { addDays } from "../../engine/src/dates.js";
 import type { FetchLike } from "../../engine/src/http.js";
-import { analyzeWallet, LIMITS, shareLines } from "../src/analyze.js";
+import { analyzeWallet, LIMITS, readTrades, shareLines } from "../src/analyze.js";
+import { parseTokenStat } from "../src/calc.js";
 import { loadThresholds } from "../src/signals.js";
 import { sweepDiskCache, WALLET, DEMO_WALLET } from "../src/housekeeping.js";
 
@@ -154,6 +155,44 @@ describe("analyzeWallet", () => {
     expect(a.losses).toEqual([]);
     expect(a.share.lines.join(" ")).toMatch(/Nothing to look back on/);
     expect(calls.length).toBe(1);
+  });
+
+  it("replays Sentinel's rules over the biggest loss and the biggest win, with no extra trade reads", async () => {
+    const calls: string[] = [];
+    const a = await analyzeWallet(W, deps(calls));
+    const r = a.replay!;
+    expect(r.rows.map((x) => [x.symbol, x.side])).toEqual([["LOSE", "loss"], ["WIN", "win"]]);
+    const lose = r.rows[0]!, win = r.rows[1]!;
+    // LOSE: bought 1 April after the price fell from 1 to 0.1 (SOL flat): the price rule fires that day.
+    expect(lose.status).toBe("fired");
+    expect(lose.fire!.day).toBe("2024-04-01");
+    expect(lose.fire!.fired.map((f) => f.key)).toContain("price_vs_sol_14d");
+    expect(lose.whatIf).toMatchObject({ heldTokens: 100, saleUsd: 10, resultUsd: -90, actualUsd: -80, differenceUsd: -10 });
+    expect(lose.window).toEqual({ from: "2024-04-01", to: "2024-04-25", end: "last_sell" });
+    // WIN: price 1, a one-day spike to 4 on 10 April (half sold), then 0.5 from 20 April; still held.
+    expect(win.fire!.day).toBe("2024-04-20");
+    expect(win.whatIf).toMatchObject({ heldTokens: 100, saleUsd: 50, boughtUsd: 200, soldUsd: 200, resultUsd: 50, actualUsd: 125, differenceUsd: -75 });
+    expect(win.window!.end).toBe("today");
+    expect(r.summary).toMatchObject({ positions: 2, fired: 2, flat: 2, estimated: 2, behindCount: 2, behindUsd: 85 });
+    // Both tokens' trades were already read in full for the SOL comparison: no extra trade requests.
+    expect(a.cost.replay.tradeCalls).toBe(0);
+    const ids = new Set(a.receipts.map((x) => x.id));
+    for (const row of r.rows) for (const id of [...row.priceReceipts, ...row.holderReceipts, ...row.tradeReceipts, row.pnlReceipt]) expect(ids.has(id)).toBe(true);
+  });
+
+  it("a first-buy read carries on to a full read without reading a month twice", async () => {
+    const calls: string[] = [];
+    const { cg } = deps(calls);
+    const stat = parseTokenStat({ address: WIN, symbol: "WIN", total_buy_count: 2, total_sell_count: 1 })!;
+    const keep = <T,>(x: T) => x;
+    const used = { tradeCalls: 0 };
+    const first = await readTrades(cg, W, stat, "first_buy", "2024-03-01", "2024-05-20", { used, max: 50 }, keep, () => {});
+    expect(first.read).toMatchObject({ stoppedBy: "first_buy_found", found: { buys: 2, sells: 0 }, complete: false });
+    const full = await readTrades(cg, W, stat, "full", first.read.startDay, "2024-05-20", { used, max: 50 }, keep, () => {}, first);
+    expect(full.read).toMatchObject({ stoppedBy: "complete", found: { buys: 2, sells: 1 }, complete: true, windowsRead: 2 });
+    const froms = calls.filter((c) => c.includes("/trades")).map((c) => new URL(c).searchParams.get("from"));
+    expect(new Set(froms).size).toBe(froms.length);
+    expect(used.tradeCalls).toBe(2);
   });
 
   it("keeps the trade budget", () => {

@@ -1,6 +1,7 @@
 // Wallet Hindsight web client. No framework, no build step.
 import { initClear } from "./clear.js";
 import { tradeFacts, chartWindow, closesFromOhlcv, priceScale, priceText, addDays, BEFORE_DAYS, AFTER_DAYS } from "./trade.js";
+import { sentinelBlock, sentinelTradeCard, SENTINEL_NAME } from "./sentinel-replay.js";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -40,6 +41,7 @@ function orderReceipts(a) {
   add(a.solNow?.receipt);
   for (const l of a.losses) { l.priceReceipts.forEach(add); l.trades?.receipts.forEach(add); l.signs.forEach((s) => s.receipts.forEach(add)); l.today.forEach((t) => add(t.receipt)); add(l.avoid?.receipt); }
   for (const p of a.positions) { p.priceReceipts.forEach(add); p.trades.receipts.forEach(add); add(p.avoid?.receipt); }
+  for (const r of a.replay?.rows ?? []) { if (!r) continue; add(r.pnlReceipt); r.priceReceipts.forEach(add); r.holderReceipts.forEach(add); r.tradeReceipts.forEach(add); }
   a.receipts.forEach((r) => add(r.id));
   a.receipts = order;
 }
@@ -127,6 +129,9 @@ function render(a) {
     for (const l of a.losses) html += lossBlock(l, ref, a);
   }
   html += `</div>`;
+
+  // 3b. What Sentinel would have told you (a what-if over the biggest losses and wins)
+  html += sentinelBlock(a, ref, { esc, usd, signed, day, tradeLink: (mint, label) => tradeLink(a, mint, label), tok });
 
   // 4. Current tokens
   const holdRow = (x) => `<tr><td>${tok(x)}</td><td class="num">${usd(x.valueUsd)}</td><td><a href="${esc(x.sentinelUrl)}" target="_blank" rel="noopener">Sentinel brief</a></td></tr>`;
@@ -221,7 +226,9 @@ function solBlock(a, ref) {
 }
 
 function receiptsBlock(a) {
-  let h = `<details class="receipts av-card"><summary>${a.receipts.length} receipts · ${a.cost.coingeckoCalls} new CoinGecko requests${a.cost.coingeckoFromCache ? `, ${a.cost.coingeckoFromCache} reused` : ""} · ${a.cost.seconds}s</summary><ol>`;
+  const rc = a.cost.replay;
+  const replayCost = rc ? ` (${rc.coingeckoCalls} new${rc.coingeckoFromCache ? `, ${rc.coingeckoFromCache} reused` : ""} for ${SENTINEL_NAME}, ${rc.tradeCalls} of them trade requests)` : "";
+  let h = `<details class="receipts av-card"><summary>${a.receipts.length} receipts · ${a.cost.coingeckoCalls} new CoinGecko requests${a.cost.coingeckoFromCache ? `, ${a.cost.coingeckoFromCache} reused` : ""}${replayCost} · ${a.cost.seconds}s</summary><ol>`;
   a.receipts.forEach((r, i) => (h += `<li id="rc-${i + 1}">${esc(r.source)} · ${esc(r.endpoint)} · ${esc(r.fetchedAt)}<br>${esc(r.url)}<br>sha256 ${esc(r.bodySha256)}</li>`));
   return h + `</ol></details><p class="faint">Data provided by <a href="https://www.coingecko.com/en/api">CoinGecko</a>. Not financial advice.</p>`;
 }
@@ -356,6 +363,16 @@ async function renderHow() {
     <dt>AVOID.NET page already existed</dt><dd>The page's creation date is before the purchase day.</dd>
   </dl>
   <p>Thresholds and their measured rates come from <a href="https://long-tail-ledger-production.up.railway.app/">Long Tail Ledger</a>'s study, the same file Sentinel uses. Also shown: the price against SOL 7 and 30 days after the purchase, and to today. Facts known only from today's data (top-10 share, mint or freeze authority, developer share) are labelled <span class="av-tag info">today</span> and never counted as signs that were there when you bought. The repeated-signs summary counts dated signs only.</p>
+  <h2>What Sentinel would have told you</h2>
+  <p>For the ${n("losses")} biggest losses and the ${n("wins")} biggest wins (by size of the result), Hindsight replays <a href="https://avoid-sentinel-production.up.railway.app/">AVOID Sentinel</a>'s three measured rules on every day from the first buy to the last sell, or to today if the token is still held. Each day's check uses only data up to that day: the price, SOL's price and the holder counts are cut at that day first, so a later peak or a later crash can never make a rule fire earlier.</p>
+  <dl>
+    <dt>Price move against SOL over 14 days</dt><dd>The token's move minus SOL's move over the 14 days to that day.</dd>
+    <dt>Price compared with its highest so far</dt><dd>That day's price against the highest daily price up to that day. As in Sentinel, it does not fire once the price is already 90% or more below its peak (a warning there would be late).</dd>
+    <dt>Holder count change over 14 days</dt><dd>From CoinGecko's holder history, which is often weekly and does not reach back to every launch.</dd>
+  </dl>
+  <p>The thresholds are the ones in Sentinel's file. Days when, by the wallet's trades, nothing was held are skipped. A position is "couldn't check" when there is no buy or no daily price, or when the rules could be checked on fewer than half the days held; otherwise, with no rule fired, it is "no warning while you held it".</p>
+  <p><b>The what-if is simplified.</b> On the first warning day, everything held is sold at that day's daily close: result = money from sells up to that day + tokens held × that close − money spent on buys up to that day. It ignores fees, slippage, price impact and any trades after that day. The amount held is estimated from the wallet's trades, and only when every buy and sell CoinGecko counts was found; otherwise it says the amount can't be estimated. The what-if is set against CoinGecko's actual result for the token.</p>
+  <p>The summary counts both sides the same way: warnings followed by a further fall (the close at the end of the holding window below the warning day's close) and warnings on tokens that went on to rise, plus, in dollars, the what-ifs that came out ahead and those that would have given up gains. It reuses the prices, trades and holder history already read for the report; the extra requests (finishing the trade history of losses, reading new wins: token info, prices, holder history and up to ${n("replayTradeCalls")} trade requests) are shown in the report's cost line.</p>
   <h2>Against simply holding SOL</h2>
   <p>For the ${n("positions")} positions with the most money put in: each buy's USD instead buys SOL at that date's daily SOL price; each time the wallet sold a share of its tokens, the SOL side sells the same share on the same date; what is left is valued today. Sales of tokens that arrived by transfer count only for the part covered by the wallet's own buys, on both sides. Trades CoinGecko marks as anomalous are left out, and positions where not every trade was found are kept out of the totals.</p>
   <h2>Trade chart</h2>
@@ -400,6 +417,7 @@ async function renderTrade(mint) {
   if (f.row) want(f.row.receipt);
   if (f.loss) { want(f.loss.pnlReceipt); want(f.loss.firstBuy?.receipt); f.loss.signs.forEach((s) => want(s.receipts)); }
   if (f.position) { want(f.position.pnlReceipt); want(f.position.trades.receipts); }
+  if (f.sentinel) { want(f.sentinel.pnlReceipt); want(f.sentinel.priceReceipts); want(f.sentinel.holderReceipts); want(f.sentinel.tradeReceipts); }
   const name = `${esc(f.symbol || mint.slice(0, 6))}${f.name && f.name !== f.symbol ? ` <span class="faint">${esc(f.name)}</span>` : ""}`;
   el.innerHTML = `<p><a href="#/" data-back>← Back to the report</a></p>
     <h1 class="trade-title">${name}</h1>
@@ -466,6 +484,7 @@ async function renderTrade(mint) {
     if (other.length) h += `<details class="more"><summary>${other.length} other sign${other.length > 1 ? "s" : ""}: not seen or can't check</summary><ul class="signs">${other.map((s) => `<li><div class="sign-name">${esc(s.label)} ${TAG[s.status]}${ref(s.receipts)}</div><div class="sign-detail">${esc(s.detail)}</div></li>`).join("")}</ul></details>`;
   }
   h += `</div>`;
+  h += sentinelTradeCard(f, a, ref, { esc, usd, signed, day, priceText, shown: !!win?.sentinelShown });
   const avoid = f.loss?.avoid ?? f.position?.avoid ?? null;
   h += `<div class="links trade-links">${avoid ? `<a href="${esc(avoid.url)}" target="_blank" rel="noopener">AVOID.NET page</a>` : ""}<a href="https://avoid-sentinel-production.up.railway.app/#/?mint=${esc(mint)}" target="_blank" rel="noopener">Sentinel brief now</a></div>`;
   h += `<details class="receipts av-card"><summary>${local.length} receipts for this screen</summary><ol>${local.map((r, i) => `<li id="rc-${i + 1}">${esc(r.source)} · ${esc(r.endpoint)} · ${esc(r.fetchedAt)}<br>${esc(r.url)}<br>sha256 ${esc(r.bodySha256)}</li>`).join("")}</ol></details>`;
@@ -478,7 +497,8 @@ function chartShell(f, win, ref, chartIds) {
       <span><i class="lg-line"></i>Daily closing price</span>
       ${f.avgBuyPriceUsd ? `<span><i class="lg-dash"></i>Your average buy price</span>` : ""}
       ${win.holdFrom ? `<span><i class="lg-band"></i>While you held it</span>` : ""}
-      ${win.shownMarks.length ? `<span><i class="lg-mark"></i>Warning sign</span>` : ""}
+      ${win.shownMarks.length ? `<span><i class="lg-mark"></i>Sign visible on the day you bought (numbered)</span>` : ""}
+      ${win.sentinelShown ? `<span><i class="lg-sentinel"></i>${SENTINEL_NAME}: first warning while you held it</span>` : ""}
     </div>
     <div class="chart-wrap" id="chart-wrap"><svg id="chart" role="img" aria-label="Daily closing price of ${esc(f.symbol || "the token")} in US dollars, ${fromTo}"></svg><div class="tip" id="ctip" hidden></div></div>
     <p class="faint">Price in US dollars, one point per day (CoinGecko on-chain daily candles${chartState?.source === "pool" ? " from the pool of your first buy" : ""}${ref(chartIds)}), ${fromTo}.${win.holdFrom && win.holdFrom < win.from ? ` CoinGecko's daily prices start on ${day(win.from)}, after your first buy on ${day(win.holdFrom)}, so the first buy is not on the chart.` : ""} <span id="scale-note"></span></p>
@@ -540,6 +560,15 @@ function drawChart() {
     if (v) g += svgEl("circle", { cx: xx.toFixed(1), cy: y(v).toFixed(1), r: 5, class: "c-mark" });
     g += svgEl("text", { x: lx.toFixed(1), y: m.t - 8, class: "c-mark-n", "text-anchor": "middle" }, String(mk.n));
   }
+  // Sentinel's first warning while held: a dashed line and a diamond at that day's close, apart from the buy-day signs.
+  const sm = f.sentinelMark;
+  if (win.sentinelShown) {
+    const xx = x(sm.day), v = near(sm.day);
+    g += svgEl("line", { x1: xx.toFixed(1), x2: xx.toFixed(1), y1: m.t, y2: m.t + ih, class: "c-sentinel-line" });
+    if (v) { const yy = y(v); g += svgEl("path", { d: `M${xx.toFixed(1)},${(yy - 7).toFixed(1)}l7,7l-7,7l-7,-7z`, class: "c-sentinel" }); }
+    const right = xx > m.l + iw * 0.7;
+    g += svgEl("text", { x: (right ? xx - 4 : xx + 4).toFixed(1), y: m.t + ih - 6, class: "c-sentinel-n c-halo", "text-anchor": right ? "end" : "start" }, "Sentinel warning");
+  }
   g += svgEl("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ih, class: "c-cross", id: "cross", visibility: "hidden" });
   g += svgEl("circle", { cx: 0, cy: 0, r: 4, class: "c-dot", id: "cdot", visibility: "hidden" });
   g += svgEl("rect", { x: m.l, y: m.t, width: iw, height: ih, class: "c-hit", id: "chit" });
@@ -561,7 +590,7 @@ function drawChart() {
     dot.setAttribute("cx", xx); dot.setAttribute("cy", yy); dot.setAttribute("visibility", "visible");
     const marks = win.shownMarks.filter((mk) => mk.day === best.day);
     const held = win.holdFrom && best.day >= win.holdFrom && best.day <= win.holdTo;
-    tip.innerHTML = `<b>${day(best.day)}</b><br>Closing price ${priceText(best.close)}${f.avgBuyPriceUsd ? `<br><span class="faint">${best.close >= f.avgBuyPriceUsd ? "Above" : "Below"} your average buy</span>` : ""}${held ? `<br><span class="faint">While you held it</span>` : ""}${marks.map((mk) => `<br><span class="loss">${mk.n}. ${esc(mk.label)}</span>`).join("")}`;
+    tip.innerHTML = `<b>${day(best.day)}</b><br>Closing price ${priceText(best.close)}${f.avgBuyPriceUsd ? `<br><span class="faint">${best.close >= f.avgBuyPriceUsd ? "Above" : "Below"} your average buy</span>` : ""}${held ? `<br><span class="faint">While you held it</span>` : ""}${marks.map((mk) => `<br><span class="loss">${mk.n}. ${esc(mk.label)}</span>`).join("")}${win.sentinelShown && sm.day === best.day ? `<br><span class="sentinel-text">${SENTINEL_NAME}: first warning (${esc(sm.rules.join("; "))})</span>` : ""}`;
     tip.hidden = false;
     const scale = box.width / W;
     tip.style.left = Math.max(0, Math.min(xx * scale + 12, box.width - 190)) + "px";

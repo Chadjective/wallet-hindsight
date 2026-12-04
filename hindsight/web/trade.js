@@ -46,16 +46,19 @@ export function tradeFacts(a, mint) {
   const loss = a.losses.find((l) => l && l.mint === mint) ?? null;
   const position = a.positions.find((p) => p && p.mint === mint) ?? null;
   const holding = a.holdings.find((h) => h.mint === mint) ?? null;
-  if (!row && !loss && !position) return null;
-  const symbol = row?.symbol ?? loss?.symbol ?? position?.symbol ?? null;
-  const name = row?.name ?? loss?.name ?? position?.name ?? null;
-  const firstBuyDay = loss?.firstBuy?.day ?? position?.trades?.firstBuyDay ?? null;
+  // "What Sentinel would have told you" (reports made before it existed have no `replay`).
+  const sentinel = a.replay?.rows?.find((r) => r && r.mint === mint) ?? null;
+  if (!row && !loss && !position && !sentinel) return null;
+  const symbol = row?.symbol ?? loss?.symbol ?? position?.symbol ?? sentinel?.symbol ?? null;
+  const name = row?.name ?? loss?.name ?? position?.name ?? sentinel?.name ?? null;
+  const firstBuyDay = loss?.firstBuy?.day ?? position?.trades?.firstBuyDay ?? sentinel?.window?.from ?? null;
   const firstBuyPool = loss?.firstBuy?.pool ?? position?.trades?.firstBuyPool ?? null;
   const avgBuyPriceUsd = row?.avgBuyPriceUsd ?? loss?.pnl?.avgBuyPriceUsd ?? position?.pnl?.avgBuyPriceUsd ?? null;
   const unrealized = row ? row.unrealizedUsd : (loss?.pnl?.unrealizedUsd ?? position?.pnl?.unrealizedUsd ?? null);
   const stillHeld = !!holding || (unrealized !== null && unrealized !== undefined && unrealized !== 0);
   // The last trade is known only when every buy and sell was read (a full read for a position).
-  const lastTradeDay = position?.trades?.complete ? position.trades.lastTradeDay ?? null : null;
+  // The replay's window ends at the last sell only when every trade was found too.
+  const lastTradeDay = position?.trades?.complete ? position.trades.lastTradeDay ?? null : sentinel?.window?.end === "last_sell" ? sentinel.window.to : null;
   const marks = [];
   if (loss) {
     for (const s of loss.signs) {
@@ -70,10 +73,20 @@ export function tradeFacts(a, mint) {
   marks.sort((x, y) => (x.day < y.day ? -1 : x.day > y.day ? 1 : 0));
   marks.forEach((m, i) => (m.n = i + 1));
   return {
-    mint, symbol, name, row, loss, position, holding,
+    mint, symbol, name, row, loss, position, holding, sentinel,
     firstBuyDay, firstBuyPool, lastTradeDay, stillHeld, avgBuyPriceUsd, marks,
+    sentinelMark: sentinelMark(sentinel),
     signsChecked: !!loss?.firstBuy,
   };
+}
+
+/**
+ * The first day Sentinel's rules fired while the wallet held the token, drawn apart from the
+ * buy-day signs: those use data from before the first buy; this one is a later day in the holding window.
+ */
+export function sentinelMark(r) {
+  if (!r || r.status !== "fired" || !r.fire) return null;
+  return { day: r.fire.day, rules: r.fire.fired.map((v) => v.label), close: r.fire.close ?? null, receipts: [...(r.priceReceipts ?? []), ...(r.holderReceipts ?? [])] };
 }
 
 /**
@@ -102,6 +115,7 @@ export function chartWindow(points, facts) {
     holdFrom, holdTo,
     shownMarks: facts.marks.filter((m) => m.day >= pts[0].day && m.day <= pts.at(-1).day),
     hiddenMarks: facts.marks.filter((m) => m.day < pts[0].day || m.day > pts.at(-1).day),
+    sentinelShown: !!facts.sentinelMark && facts.sentinelMark.day >= pts[0].day && facts.sentinelMark.day <= pts.at(-1).day,
   };
 }
 

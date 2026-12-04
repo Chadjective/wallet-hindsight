@@ -107,3 +107,27 @@ describe("price scale and text", () => {
     expect(priceText(null)).toBe("—");
   });
 });
+
+describe("Sentinel's first warning on the trade chart", () => {
+  const replayRow = (over: Record<string, unknown> = {}) => ({
+    mint: MINT, symbol: "MEME", name: "Meme", side: "loss", status: "fired",
+    window: { from: "2024-04-01", to: "2024-04-25", end: "last_sell" },
+    fire: { day: "2024-04-10", fired: [{ key: "price_vs_sol_14d", label: "Price move against SOL over 14 days", value: -0.5 }], values: [], close: { day: "2024-04-10", usd: 0.2 } },
+    priceReceipts: ["p"], holderReceipts: ["h"], tradeReceipts: ["t"], notes: [], ...over,
+  });
+  it("is kept apart from the buy-day signs, on the warning day", () => {
+    const f = tradeFacts(analysis({ replay: { rows: [replayRow()] } }), MINT)!;
+    expect(f.sentinelMark).toMatchObject({ day: "2024-04-10", rules: ["Price move against SOL over 14 days"], receipts: ["p", "h"] });
+    expect(f.marks.some((m: any) => m.day === "2024-04-10")).toBe(false);
+    const pts = Array.from({ length: 60 }, (_, i) => ({ day: addDays("2024-03-01", i), close: 1 }));
+    expect(chartWindow(pts, f)!.sentinelShown).toBe(true);
+    // The replay's last sell (every trade found) ends the holding window when the position does not say.
+    expect(f.lastTradeDay).toBe("2024-04-25");
+  });
+  it("no mark without a warning, and old reports without a replay still work", () => {
+    expect(tradeFacts(analysis({ replay: { rows: [replayRow({ status: "no_warning", fire: null })] } }), MINT)!.sentinelMark).toBeNull();
+    const f = tradeFacts(analysis(), MINT)!;
+    expect(f.sentinel).toBeNull();
+    expect(chartWindow([{ day: "2024-04-01", close: 1 }, { day: "2024-04-02", close: 1 }], f)!.sentinelShown).toBe(false);
+  });
+});

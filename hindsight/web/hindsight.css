@@ -113,3 +113,12 @@ details.sign-more > summary { cursor: pointer; padding: 4px 0; }
 .today-line { font-size: 13px; margin: 8px 0 0; font-family: var(--font-sans); }
 .loss-block .after { margin-top: 6px; }
 .loss-block .links { margin-top: 6px; }
+/* What Sentinel would have told you: a later warning while held, apart from the red buy-day signs. */
+.sentinel-line { border-left-color: var(--c-warning); }
+.sentinel-stats .num small { font-size: .8rem; font-weight: 400; }
+.sentinel-money { margin: 10px 0 4px; }
+.c-sentinel-line { stroke: var(--c-warning); stroke-width: 1.5; stroke-dasharray: 6 3; }
+.c-sentinel { fill: var(--c-warning); stroke: var(--c-bg-elevated); stroke-width: 2; }
+.c-sentinel-n { fill: var(--c-warning); font-size: 11px; font-weight: 600; }
+.chart-legend .lg-sentinel { background: var(--c-warning); transform: rotate(45deg) scale(.85); }
+.sentinel-text { color: var(--c-warning); }

@@ -11,11 +11,12 @@ Paste a Solana wallet, or connect Phantom read-only. Wallet Hindsight reads the 
 5. **Against simply holding SOL** (secondary): what the biggest trades came to, next to the same money put into SOL on the same days.
 6. **A share card**: a downloadable PNG with the summary line and totals rounded to a range. It never shows the address or exact amounts.
 7. **A trade chart for each token** (tap a token): the daily price over the holding window from CoinGecko's on-chain daily candles, your average buy price as a dashed line, the holding window shaded, and the dated warning signs marked in red on their dates.
-8. **Clear dead tokens** (Phantom): burn and close token accounts worth under $0.01 to get their SOL deposits back, after a simulation. See below.
+8. **What Sentinel would have told you** (a what-if): for the 10 biggest losses and the 10 biggest wins, AVOID Sentinel's measured rules replayed day by day while the wallet held each token, the first day one fired, and what selling everything at that day's close would have come to against the actual result. Both sides are counted: warnings before a further fall and warnings on tokens that went on to rise. See below.
+9. **Clear dead tokens** (Phantom): burn and close token accounts worth under $0.01 to get their SOL deposits back, after a simulation. See below.
 
 Every figure carries a numbered receipt: the request, when it was made, and the SHA-256 of the exact response.
 
-It is part of the AVOID.NET family of entries for CoinGecko's Long Tail hackathon (Consumer track), alongside [Sentinel](https://avoid-sentinel-production.up.railway.app/), [Repeat Winners](https://repeat-winners-production.up.railway.app/) and [Long Tail Ledger](https://long-tail-ledger-production.up.railway.app/). It uses the shared AVOID.NET look (`hindsight/web/avoid-theme.css` and `avoid-theme.js`, copied unchanged), with light and dark themes.
+It is part of the AVOID.NET family of entries for CoinGecko's Long Tail hackathon (Consumer track), alongside [Sentinel](https://avoid-sentinel-production.up.railway.app/), [Repeat Winners](https://repeat-winners-production.up.railway.app/) and [Long Tail Ledger](https://long-tail-ledger-production.up.railway.app/). It uses the shared AVOID.NET look (`hindsight/web/avoid-theme.css` and `avoid-theme.js`, copied unchanged), with light and dark themes. The footer also links to Long Tail Ledger's [Verify](https://long-tail-ledger-production.up.railway.app/#/verify) page.
 
 ## Why it matters (Consumer track)
 
@@ -49,6 +50,8 @@ Clear dead tokens also uses a Solana RPC node (`getTokenAccountsByOwner`, `getLa
 - **Holdings and SOL:** 1 for balances and 1 for SOL's prices.
 - **Per token examined:** for each loss and position (up to 10 of each, overlapping), 1 token-info request, 1 price-history request, 1 holders-chart request, up to 4 liquidity-event pages (only for purchases from 24 June 2026), and 1 trades request per 30-day window read.
 - **Caps:** trade reading stops at the first buy for a loss, or once every buy and sell is found for a position. 18 windows per token, 3 pages of trades per window, 150 trade requests per analysis.
+
+- **What Sentinel would have told you:** reuses the prices, SOL prices, trades and holder history already read. Extra: finishing the trade history of each loss (read only to the first buy for the signs), and, for each of the 10 biggest wins not already studied, 1 token-info, 1 price-history and 1 holders-chart request plus its trades; at most 100 extra trade requests per analysis. The report's cost line shows these separately ("… for Sentinel").
 
 **Trade chart:** 1 to 6 OHLCV requests per token (CoinGecko returns about six months of daily candles per request), plus up to 6 for the first-buy pool when needed; cached for an hour. **Clear dead tokens:** 1 price request per 30 tokens held.
 
@@ -98,6 +101,17 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
 - **Prices:** daily closes from CoinGecko's on-chain candles for the token, or for the pool of the first buy when the token's own series (which follows its biggest pool today) starts later. Logarithmic scale when prices span more than 8x, said in words under the chart; a table view of every day is one tap away.
 - **Marks:** only signs that were *visible on the day you bought*, placed on the last day of the data they use (AVOID.NET events and pages on their own dates). Red is used for these and nothing else.
 
+### What Sentinel would have told you
+
+- **Positions:** the 10 biggest losses and the 10 biggest wins by size of CoinGecko's result (realized + unrealized).
+- **Rules:** Sentinel's three measured rules with their thresholds and directions from `data/thresholds.json`: `price_vs_sol_14d`, `from_peak_so_far` and `holders_14d`. They are evaluated with Sentinel's own `evaluateSignals` (`hindsight/src/signals.ts`), so `from_peak_so_far` does not fire once the price is already 90% below its peak, as in Sentinel.
+- **Day by day, no look-ahead:** from the day of the first buy to the last sell (every trade found), or to today when CoinGecko says some is still held, or to the last trade found otherwise. On each day the price, SOL and holder series are cut at that day before any rule is computed (`rulesOn` in `hindsight/src/replay.ts`). Days that ended with nothing held, by the trades, are skipped.
+- **Result per position:** the first day any rule fired (which rule, its value and threshold, with receipts), or "no warning while you held it", or "couldn't check" (no buy found, no daily prices, or the rules could be checked on fewer than half the days held).
+- **The what-if, simplified:** everything held at the end of the warning day is sold at that day's daily close. Result = money from sells up to that day + tokens held × that close − money spent on buys up to that day. Fees, slippage, price impact and every trade after that day are ignored. The amount held is estimated from the wallet's trades, and only when every buy and sell CoinGecko counts was found; otherwise the report says it can't be estimated. It is set against CoinGecko's actual result for the token.
+- **Summary, both sides:** how many warnings came before a further fall and how many on tokens that went on to rise (the warning day's close against the price at the end of the holding window), how many had no warning and how many couldn't be checked; then, where the amount could be estimated, how many what-ifs came out ahead (and by how much in all) and how many would have given up gains (and how much).
+- **On the trade chart:** the warning day is a dashed line and a diamond at that day's close, in a different colour and shape from the numbered red buy-day signs, with its own legend entry and a card under the chart.
+- **Tested** in `hindsight/test/replay.test.ts`: no look-ahead (a later peak, a later crash or later holder counts never fire a rule earlier; every day's rules equal the rules on data cut at that day), the what-if arithmetic, the summary counting of both sides, and "couldn't check".
+
 ### Clear dead tokens
 
 - **What is offered:** token accounts whose whole balance is worth under $0.01 by CoinGecko's on-chain price (balance x price), and empty accounts ($0). Tokens CoinGecko has no price for are listed as "value unknown, not included" and are never offered. Frozen accounts, wrapped SOL, and accounts someone else may close are left out.
@@ -116,6 +130,7 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
   - Listed: up to 300 tokens.
   - Read: the first 1,500 tokens of a very busy wallet. Wallet-wide totals still come from CoinGecko.
 - **Not counted:** fees and network costs.
+- **What Sentinel would have told you** is a what-if, not advice: daily closes miss moves within a day, the sale ignores fees, slippage and price impact (large for thin meme pools), and it assumes no trade after the warning day. The rules come from a study of collapses, so they fire on winners too, and the report counts those. Holder history is often weekly and starts late, so the holder rule is often unavailable.
 - **Clear dead tokens** is the only part that asks the wallet to sign, and only after a simulation and an explicit confirmation. Burning is permanent. Token-2022 accounts with extensions that block closing (for example withheld transfer fees) fail the simulation and cannot be signed.
 - **Trade chart:** CoinGecko's daily candles miss moves within a day, and a token's history may start after an old purchase; the chart says so.
 - It describes what happened. It is not a prediction and not financial advice.
@@ -150,6 +165,7 @@ npm test && npm run typecheck
 **Code:**
 - `hindsight/src/calc.ts`: PnL, the SOL comparison and timing.
 - `hindsight/src/dating.ts`: the dated signs and repeated signs. Both are tested in `hindsight/test/`.
+- `hindsight/src/replay.ts`: Sentinel's rules replayed while held, the what-if and its summary (tested in `hindsight/test/replay.test.ts`); `hindsight/web/sentinel-replay.js` shows it.
 - `analyze.ts`: one analysis.
 - `server.ts`: the HTTP server.
 - `hindsight/web/`: the page. `trade.js` (chart logic) and `burn.js` (transaction builder and check) are pure modules, tested in `hindsight/test/trade.test.ts` and `burn.test.ts`; `hindsight/src/dust.ts` is the server side of Clear dead tokens.

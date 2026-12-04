@@ -6,7 +6,9 @@
  *      only today (kept apart);
  *   3. the repeated signs across those losses;
  *   4. current holdings, to hand to Sentinel;
- *   5. a secondary comparison: the biggest positions against the same money in SOL.
+ *   5. a secondary comparison: the biggest positions against the same money in SOL;
+ *   6. "what Sentinel would have told you": Sentinel's measured rules replayed day by day
+ *      over the biggest losses and wins while they were held (replay.ts).
  * Every figure points at the receipts of the responses it came from.
  */
 import type { CoinGecko } from "../../engine/src/coingecko.js";
@@ -24,6 +26,7 @@ import {
   avoidEventSign, avoidPageSign, holdersSign, liquiditySign, movesAfter, patterns, priceVsSolSign, LIQUIDITY_EVENTS_FROM, LOOKBACK_DAYS,
   type AvoidPageInput, type DatedSign, type LiquidityEvent, type LiquidityInput, type Pattern,
 } from "./dating.js";
+import { replayPosition, replaySummary, type ReplayResult, type ReplaySummary } from "./replay.js";
 
 export const LIMITS = {
   /** PnL pages of 300 tokens each. Wallet-wide totals come from page 1 regardless. */
@@ -50,6 +53,10 @@ export const LIMITS = {
   holdings: 25,
   /** Tokens worked on at the same time. */
   concurrency: 4,
+  /** Biggest wins replayed against Sentinel's rules (with the biggest losses). */
+  wins: 10,
+  /** Extra trade requests for Sentinel's what-if (finishing the trade history of losses and wins), separate from tradeCalls. */
+  replayTradeCalls: 100,
 } as const;
 
 const WINDOW_SECONDS = 30 * 86_400;
@@ -119,6 +126,21 @@ export interface Position {
   notes: string[];
 }
 
+export interface ReplayRow extends ReplayResult {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  side: "loss" | "win";
+  /** CoinGecko's realized + unrealized result. */
+  actualUsd: number;
+  pnlReceipt: string;
+  /** Receipts for the price and SOL rules, the holder rule, and the trades. */
+  priceReceipts: string[];
+  holderReceipts: string[];
+  tradeReceipts: string[];
+  notes: string[];
+}
+
 export interface Holding { mint: string; symbol: string | null; name: string | null; valueUsd: number; sentinelUrl: string }
 
 export interface Analysis {
@@ -147,7 +169,10 @@ export interface Analysis {
   /** For sharing: no address, no exact amounts. */
   share: { lines: string[] };
   summaryText: string;
-  cost: { coingeckoCalls: number; coingeckoFromCache: number; tradeCalls: number; seconds: number };
+  /** What Sentinel would have told you: the biggest losses, then the biggest wins. */
+  replay: { rows: ReplayRow[]; summary: ReplaySummary; thresholdsAsOf: string | null } | null;
+  /** All requests; `replay` is the part made only for Sentinel's what-if (already included in the totals). */
+  cost: { coingeckoCalls: number; coingeckoFromCache: number; tradeCalls: number; seconds: number; replay: { coingeckoCalls: number; coingeckoFromCache: number; tradeCalls: number } };
   limits: typeof LIMITS;
   receipts: Receipt[];
 }
@@ -179,13 +204,19 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
   const progress = deps.onProgress ?? (() => {});
   const avoidSite = deps.avoidSiteUrl ?? "https://avoid.net";
   const receipts = new Map<string, Receipt>();
-  const cost = { coingeckoCalls: 0, coingeckoFromCache: 0, tradeCalls: 0, seconds: 0 };
-  const keep = <T>(s: Sourced<T> | null): Sourced<T> | null => {
+  const cost: Analysis["cost"] = { coingeckoCalls: 0, coingeckoFromCache: 0, tradeCalls: 0, seconds: 0, replay: { coingeckoCalls: 0, coingeckoFromCache: 0, tradeCalls: 0 } };
+  const makeKeep = (also?: { coingeckoCalls: number; coingeckoFromCache: number }) => <T>(s: Sourced<T> | null): Sourced<T> | null => {
     if (!s) return s;
     receipts.set(s.receipt.id, s.receipt);
-    if (s.receipt.source === "coingecko") { if (s.receipt.fromCache) cost.coingeckoFromCache++; else cost.coingeckoCalls++; }
+    if (s.receipt.source === "coingecko") {
+      if (s.receipt.fromCache) { cost.coingeckoFromCache++; if (also) also.coingeckoFromCache++; }
+      else { cost.coingeckoCalls++; if (also) also.coingeckoCalls++; }
+    }
     return s;
   };
+  const keep = makeKeep();
+  /** Counts a request as made for Sentinel's what-if as well as in the totals. */
+  const keepReplay = makeKeep(cost.replay);
 
   // 1. Profit and loss, all pages up to the cap, and current holdings.
   const stats: TokenStat[] = [];
@@ -235,10 +266,11 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
   const lossStats = memes.filter((t) => resultOf(t) < 0 && t.buyCount > 0).sort((a, b) => resultOf(a) - resultOf(b));
   const pickedLosses = lossStats.slice(0, LIMITS.losses);
   const pickedPositions = pickPositions(stats, LIMITS.positions);
+  const pickedWins = memes.filter((t) => resultOf(t) > 0 && t.buyCount > 0).sort((a, b) => resultOf(b) - resultOf(a)).slice(0, LIMITS.wins);
   const fullTrades = new Set(pickedPositions.map((p) => p.address));
 
   // 2. SOL's daily price history (one request, shared).
-  const anyDepth = pickedLosses.length + pickedPositions.length > 0;
+  const anyDepth = pickedLosses.length + pickedPositions.length + pickedWins.length > 0;
   const solChart = anyDepth ? (progress("Reading SOL's daily prices…"), keep(await soft(deps.cg.coinMarketChart("solana", "max")))) : null;
   const solSeries: DailySeries = solChart ? fromMarketChart((solChart.data as any).prices) : new Map();
   const solLast = lastDay(solSeries);
@@ -246,17 +278,29 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
 
   // Per-analysis memos so a token studied twice is read once.
   const tokenDataMemo = new Map<string, Promise<TokenData>>();
-  const tokenData = (stat: TokenStat) => {
+  const tokenData = (stat: TokenStat, k = keep) => {
     let p = tokenDataMemo.get(stat.address);
-    if (!p) { p = readTokenData(deps.cg, stat.address, keep); tokenDataMemo.set(stat.address, p); }
+    if (!p) { p = readTokenData(deps.cg, stat.address, k); tokenDataMemo.set(stat.address, p); }
     return p;
   };
-  const tradesMemo = new Map<string, Promise<{ list: Trade[]; read: TradesRead }>>();
+  const holdersMemo = new Map<string, Promise<Sourced<any> | null>>();
+  const holdersChart = (mint: string, k = keep) => {
+    let p = holdersMemo.get(mint);
+    if (!p) { p = soft(deps.cg.holdersChart(mint, "max")).then((r) => k(r)); holdersMemo.set(mint, p); }
+    return p;
+  };
+  const tradesMemo = new Map<string, Promise<TradesResult>>();
+  /** The latest trade read of each token (a second pass replaces the first). */
+  const tradesByMint = new Map<string, TradesResult>();
   const trades = (stat: TokenStat, startDay: string, onWindow: (n: number) => void) => {
     const mode = fullTrades.has(stat.address) ? "full" : "first_buy";
     const k = `${stat.address}|${startDay}`;
     let p = tradesMemo.get(k);
-    if (!p) { p = readTrades(deps.cgWallet, wallet, stat, mode, startDay, today, cost, keep, onWindow); tradesMemo.set(k, p); }
+    if (!p) {
+      p = readTrades(deps.cgWallet, wallet, stat, mode, startDay, today, { used: cost, max: LIMITS.tradeCalls }, keep, onWindow);
+      p.then((r) => tradesByMint.set(stat.address, r), () => {});
+      tradesMemo.set(k, p);
+    }
     return p;
   };
   const avoidMemo = new Map<string, Promise<Sourced<any> | null>>();
@@ -297,7 +341,7 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
         loss.firstBuy = { day: fb.day, time: fb.time, usd: fb.usd, tx: fb.tx, pool: fb.pool, receipt: fb.receiptId };
         const D = fb.day;
         status.set(stat.address, `${label}: signs before ${D}`); tell();
-        const hc = keep(await soft(deps.cg.holdersChart(stat.address, "max")));
+        const hc = await holdersChart(stat.address);
         const holders = hc ? fromHoldersChart((hc.data as any)?.data?.attributes?.token_holders_list) : null;
         const rules = deps.thresholds?.rules ?? {};
         const solIds = solChart ? [solChart.receipt.id] : [];
@@ -399,6 +443,62 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
     }));
   }
 
+  // 4. What Sentinel would have told you: its rules replayed over the biggest losses and wins.
+  const replay = await sentinelReplay();
+  async function sentinelReplay(): Promise<Analysis["replay"]> {
+    const set = [...pickedLosses.map((stat) => ({ stat, side: "loss" as const })), ...pickedWins.map((stat) => ({ stat, side: "win" as const }))];
+    if (!set.length) return null;
+    const held = new Set(holdings.map((h) => h.mint));
+    const rows: ReplayRow[] = new Array(set.length);
+    let done = 0;
+    const work = async ({ stat, side }: (typeof set)[number], idx: number) => {
+      const label = stat.symbol ?? stat.address.slice(0, 6);
+      const row: ReplayRow = {
+        mint: stat.address, symbol: stat.symbol, name: stat.name, side, actualUsd: resultOf(stat), pnlReceipt: statReceipt.get(stat.address)!,
+        priceReceipts: [], holderReceipts: [], tradeReceipts: [], notes: [],
+        ...replayPosition({ price: new Map(), sol: solSeries, holders: null, thresholds: deps.thresholds, trades: [], tradesComplete: false, stillHeld: false, today, actualUsd: resultOf(stat) }),
+      };
+      rows[idx] = row;
+      try {
+        status.set(stat.address, `${label}: Sentinel's rules`); progress(`Replaying Sentinel's rules (${done} of ${set.length} done)… ${[...status.values()].join(" · ")}`);
+        const td = await tokenData(stat, keepReplay);
+        if (!td.price.size) { row.detail = "CoinGecko has no daily prices for this token, so its rules could not be replayed."; row.priceReceipts = td.priceReceipts; return; }
+        // Trades: reuse what was read; finish a first-buy-only read, or read a new win in full.
+        let tr = tradesByMint.get(stat.address) ?? null;
+        const budget = { used: cost.replay, max: LIMITS.replayTradeCalls };
+        if (tr && !tr.read.complete && tr.read.mode === "first_buy" && tr.read.stoppedBy === "first_buy_found") {
+          tr = await readTrades(deps.cgWallet, wallet, stat, "full", tr.read.startDay, today, budget, keepReplay, () => {}, tr);
+        } else if (!tr) {
+          const start = addDays(firstDay(td.price)!, -3);
+          tr = await readTrades(deps.cgWallet, wallet, stat, "full", start, today, budget, keepReplay, () => {});
+          // Same second look as above: a token listed long before this wallet traded it.
+          if (tr.read.stoppedBy === "none_found" && earliest && start < addDays(earliest, -60)) {
+            tr = await readTrades(deps.cgWallet, wallet, stat, "full", addDays(earliest, -60), today, budget, keepReplay, () => {});
+          }
+        }
+        const hc = await holdersChart(stat.address, keepReplay);
+        const holders = hc ? fromHoldersChart((hc.data as any)?.data?.attributes?.token_holders_list) : null;
+        const stillHeld = held.has(stat.address) || (stat.unrealizedUsd !== null && stat.unrealizedUsd !== 0);
+        Object.assign(row, replayPosition({ price: td.price, sol: solSeries, holders, thresholds: deps.thresholds, trades: tr.list, tradesComplete: tr.read.complete, stillHeld, today, actualUsd: resultOf(stat) }));
+        row.priceReceipts = [...td.priceReceipts, ...(solChart ? [solChart.receipt.id] : [])];
+        row.holderReceipts = hc ? [hc.receipt.id] : [];
+        row.tradeReceipts = tr.read.receipts;
+        if (!tr.read.complete) row.notes.push(`Found ${tr.read.found.buys} of ${stat.buyCount} buys and ${tr.read.found.sells} of ${stat.sellCount} sells (${stopReason(tr.read.stoppedBy)}).`);
+        if (!holders || !holders.size) row.notes.push("CoinGecko has no holder history for this token, so the holder rule could not be checked.");
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        row.notes.push(`CoinGecko answered ${err.status} while reading this token, so the rules were not replayed.`);
+      } finally {
+        status.delete(stat.address); done++;
+      }
+    };
+    const q = set.map((x, i) => [x, i] as const);
+    await Promise.all(Array.from({ length: Math.min(LIMITS.concurrency, q.length) }, async () => {
+      for (let j = q.shift(); j; j = q.shift()) await work(j[0], j[1]);
+    }));
+    return { rows, summary: replaySummary(rows), thresholdsAsOf: deps.thresholds?.asOf ?? null };
+  }
+
   // Totals only over positions where every buy and sell the PnL counts was found.
   const compared = positions.filter((p) => p.trades.complete && p.sol && p.sol.yoursUsd !== null);
   const totals = compared.length
@@ -420,7 +520,7 @@ export async function analyzeWallet(wallet: string, deps: AnalyzeDeps): Promise<
     tokens: tokenRows.slice(0, LIMITS.tokensListed), tokensListedCapped: tokenRows.length > LIMITS.tokensListed,
     losses, lossesTotal: lossStats.length, patterns: pats,
     holdings, holdingsReceipt, watchUrl: holdings.length ? SENTINEL_WATCH + holdings.map((h) => h.mint).join(",") : null,
-    solNow, totals, positions, share: { lines: [] }, summaryText: "", cost, limits: LIMITS, receipts: [...receipts.values()],
+    solNow, totals, positions, share: { lines: [] }, summaryText: "", replay, cost, limits: LIMITS, receipts: [...receipts.values()],
   };
   analysis.share.lines = shareLines(analysis);
   analysis.summaryText = [...analysis.share.lines, HINDSIGHT_HOME].join("\n");
@@ -492,24 +592,33 @@ function stopReason(s: StoppedBy): string {
   }[s];
 }
 
-async function readTrades(
+export interface TradesResult {
+  list: Trade[];
+  read: TradesRead;
+  /** Where a later full read can carry on: the windows already read, and the next forward window. */
+  resume: { startSec: number; nextFrom: number; windows: number; pageCapped: boolean };
+}
+
+export async function readTrades(
   cg: CoinGecko, wallet: string, stat: TokenStat, mode: "full" | "first_buy", startDay: string, today: string,
-  cost: { tradeCalls: number }, keep: <T>(s: Sourced<T> | null) => Sourced<T> | null, onWindow: (n: number) => void,
-): Promise<{ list: Trade[]; read: TradesRead }> {
+  budget: { used: { tradeCalls: number }; max: number }, keep: <T>(s: Sourced<T> | null) => Sourced<T> | null, onWindow: (n: number) => void,
+  carryOn?: TradesResult,
+): Promise<TradesResult> {
   const seen = new Map<string, Trade>();
-  const recs: string[] = [];
+  const recs: string[] = carryOn ? [...carryOn.read.receipts] : [];
+  if (carryOn) for (const t of carryOn.list) seen.set(t.id, t);
   const count = () => { let b = 0, s = 0; for (const t of seen.values()) t.side === "buy" ? b++ : s++; return { buys: b, sells: s }; };
   const allFound = () => { const c = count(); return c.buys >= stat.buyCount && c.sells >= stat.sellCount; };
   // Windows are read oldest first, so once a window holds a buy, the earliest buy in it is the first buy.
   const done = () => allFound() || (mode === "first_buy" && count().buys > 0);
   const endSec = Date.parse(`${addDays(today, 1)}T00:00:00Z`) / 1000;
-  let pageCapped = false;
+  let pageCapped = carryOn?.resume.pageCapped ?? false;
 
   const readWindow = async (from: number): Promise<"ok" | "budget"> => {
     let cursor: string | undefined;
     for (let p = 0; p < LIMITS.pagesPerWindow; p++) {
-      if (cost.tradeCalls >= LIMITS.tradeCalls) return "budget";
-      cost.tradeCalls++;
+      if (budget.used.tradeCalls >= budget.max) return "budget";
+      budget.used.tradeCalls++;
       const r = keep(await soft(cg.walletTrades(wallet, { token: stat.address, from: String(from), to: String(Math.min(from + WINDOW_SECONDS - 1, endSec)), cursor, perPage: 300 })));
       if (!r) return "ok";
       recs.push(r.receipt.id);
@@ -521,20 +630,26 @@ async function readTrades(
     return "ok";
   };
 
-  const start = Date.parse(`${startDay}T00:00:00Z`) / 1000;
-  let windows = 0;
+  const start = carryOn?.resume.startSec ?? Date.parse(`${startDay}T00:00:00Z`) / 1000;
+  let windows = carryOn?.resume.windows ?? 0;
+  let nextFrom = carryOn?.resume.nextFrom ?? start;
   let stoppedBy: StoppedBy = "reached_today";
-  for (let from = start; from < endSec; from += WINDOW_SECONDS) {
-    if (windows >= LIMITS.windowsPerToken) { stoppedBy = "window_cap"; break; }
-    windows++;
-    onWindow(windows);
-    if ((await readWindow(from)) === "budget") { stoppedBy = "call_budget"; break; }
-    if (done()) { stoppedBy = allFound() ? "complete" : "first_buy_found"; break; }
-    if (windows >= LIMITS.emptyWindowsToGiveUp && seen.size === 0) { stoppedBy = "none_found"; break; }
+  if (carryOn && done()) stoppedBy = allFound() ? "complete" : "first_buy_found";
+  else {
+    for (let from = nextFrom; from < endSec; from += WINDOW_SECONDS) {
+      if (windows >= LIMITS.windowsPerToken) { stoppedBy = "window_cap"; break; }
+      windows++;
+      onWindow(windows);
+      if ((await readWindow(from)) === "budget") { stoppedBy = "call_budget"; break; }
+      nextFrom = from + WINDOW_SECONDS;
+      if (done()) { stoppedBy = allFound() ? "complete" : "first_buy_found"; break; }
+      if (windows >= LIMITS.emptyWindowsToGiveUp && seen.size === 0) { stoppedBy = "none_found"; break; }
+    }
   }
   // Buys still missing: they may predate the first daily price. Look a little further back.
-  // In first-buy mode this only runs when no buy was found at all.
-  if (stoppedBy !== "complete" && stoppedBy !== "call_budget" && stoppedBy !== "first_buy_found" && count().buys < stat.buyCount) {
+  // In first-buy mode this only runs when no buy was found at all. A carried-on read already
+  // had its chance at this, so it is not repeated.
+  if (!carryOn && stoppedBy !== "complete" && stoppedBy !== "call_budget" && stoppedBy !== "first_buy_found" && count().buys < stat.buyCount) {
     const before = stoppedBy;
     for (let k = 1; k <= LIMITS.windowsBefore; k++) {
       windows++;
@@ -552,7 +667,8 @@ async function readTrades(
   const found = count();
   return {
     list,
-    read: { mode, expected: { buys: stat.buyCount, sells: stat.sellCount }, found, complete: found.buys >= stat.buyCount && found.sells >= stat.sellCount, windowsRead: windows, firstBuyDay: list.find((t) => t.side === "buy")?.day ?? null, lastTradeDay: list.at(-1)?.day ?? null, firstBuyPool: list.find((t) => t.side === "buy")?.pool ?? null, receipts: recs, startDay, stoppedBy },
+    read: { mode, expected: { buys: stat.buyCount, sells: stat.sellCount }, found, complete: found.buys >= stat.buyCount && found.sells >= stat.sellCount, windowsRead: windows, firstBuyDay: list.find((t) => t.side === "buy")?.day ?? null, lastTradeDay: list.at(-1)?.day ?? null, firstBuyPool: list.find((t) => t.side === "buy")?.pool ?? null, receipts: recs, startDay: carryOn?.read.startDay ?? startDay, stoppedBy },
+    resume: { startSec: start, nextFrom, windows, pageCapped },
   };
 }
 
