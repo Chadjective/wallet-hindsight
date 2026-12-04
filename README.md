@@ -18,6 +18,15 @@ Every figure carries a numbered receipt: the request, when it was made, and the 
 
 It is part of the AVOID.NET family of entries for CoinGecko's Long Tail hackathon (Consumer track), alongside [Sentinel](https://avoid-sentinel-production.up.railway.app/), [Repeat Winners](https://repeat-winners-production.up.railway.app/) and [Long Tail Ledger](https://long-tail-ledger-production.up.railway.app/). It uses the shared AVOID.NET look (`hindsight/web/avoid-theme.css` and `avoid-theme.js`, copied unchanged), with light and dark themes. The footer also links to Long Tail Ledger's [Verify](https://long-tail-ledger-production.up.railway.app/#/verify) page.
 
+**Live: https://wallet-hindsight-production.up.railway.app/** · Screenshots from the live site, 4 December 2026 (dark theme).
+
+![Paste a wallet or connect Phantom read-only](docs/images/hindsight-home.png)
+*Paste a wallet or connect Phantom read-only.*
+
+<img src="docs/images/hindsight-how.png" width="49%" alt="How it works: every sign is dated using only data from before the day you bought"> <img src="docs/images/hindsight-clear.png" width="49%" alt="Clear dead tokens: get the SOL deposit back from worthless token accounts">
+
+*Left: how it works: every sign is dated using only data from before the day you bought. Right: clear dead tokens: get the SOL deposit back from worthless token accounts.*
+
 ## Why it matters (Consumer track)
 
 Most people who trade meme tokens remember the wins. Hindsight starts with the losses and asks a fair question: *what could have been seen on the day you bought?* It does not ask what is known now. Every sign is dated, so a later crash never gets presented as something that was visible earlier. The wording describes; it does not blame: "This sign was visible on the day you bought." There is nothing to install and, for the report, nothing to sign, because a wallet address is public and the page only reads it. The one optional action, clearing dead tokens, shows a simulation before Phantom asks for approval.
