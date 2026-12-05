@@ -27,6 +27,10 @@ It is part of the AVOID.NET family of entries for CoinGecko's Long Tail hackatho
 
 *Left: how it works: every sign is dated using only data from before the day you bought. Right: clear dead tokens: get the SOL deposit back from worthless token accounts.*
 
+## Built for this hackathon
+
+A new project, entered in the **Consumer** track only. All of the code in this repository was written for CoinGecko's Long Tail hackathon, starting on 3 December 2026 (see the commit history). [AVOID.NET](https://avoid.net), an existing crypto risk index, is used only as an outside data source (its public API for token pages and dated events), the same way CoinGecko is. Nothing here changes it, and the only thing taken from it is its colour and font settings, copied into the shared style file (`avoid-theme.css`). It shares a small data library (`engine/`, written on 3 December) and the visual style with the other AVOID.NET family entries, each a separate product in a different track: AVOID Sentinel (AI Agents), Long Tail Ledger (Analytics), Wallet Hindsight (Consumer) and Repeat Winners (Trading).
+
 ## Why it matters (Consumer track)
 
 Most people who trade meme tokens remember the wins. Hindsight starts with the losses and asks a fair question: *what could have been seen on the day you bought?* It does not ask what is known now. Every sign is dated, so a later crash never gets presented as something that was visible earlier. The wording describes; it does not blame: "This sign was visible on the day you bought." There is nothing to install and, for the report, nothing to sign, because a wallet address is public and the page only reads it. The one optional action, clearing dead tokens, shows a simulation before Phantom asks for approval.
