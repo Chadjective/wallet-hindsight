@@ -39,7 +39,7 @@ Most people who trade meme tokens remember the wins. Hindsight starts with the l
 
 The site offers a one-click example only when `HINDSIGHT_DEMO_WALLET` is set, and it is only ever set to our own wallet or one whose owner agreed to be shown. Hindsight never features a stranger's wallet. With it unset, people paste their own address or connect Phantom.
 
-## How it uses CoinGecko's API
+## How we use CoinGecko
 
 | Endpoint | Used for |
 |---|---|
