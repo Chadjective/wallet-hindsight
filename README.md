@@ -12,7 +12,7 @@ Paste a Solana wallet, or connect Phantom read-only. Wallet Hindsight reads the 
 6. **A share card**: a downloadable PNG with the summary line and totals rounded to a range. It never shows the address or exact amounts.
 7. **A trade chart for each token** (tap a token): the daily price over the holding window from CoinGecko's on-chain daily candles, your average buy price as a dashed line, the holding window shaded, and the dated warning signs marked in red on their dates.
 8. **What Sentinel would have told you** (a what-if): for the 10 biggest losses and the 10 biggest wins, AVOID Sentinel's measured rules replayed day by day while the wallet held each token, the first day one fired, and what selling everything at that day's close would have come to against the actual result. Both sides are counted: warnings before a further fall and warnings on tokens that went on to rise. See below.
-9. **Clear dead tokens** (Phantom): burn and close token accounts worth under $0.01 to get their SOL deposits back, after a simulation. See below.
+9. **Clear dead tokens** (Phantom): drop the dead tail. Burn and close token accounts worth under $0.01 to get their SOL deposits back, after a simulation. See below.
 
 Every figure carries a numbered receipt: the request, when it was made, and the SHA-256 of the exact response.
 
@@ -126,6 +126,8 @@ Thresholds and sign code come from Sentinel (`hindsight/src/signals.ts` is copie
 - **Tested** in `hindsight/test/replay.test.ts`: no look-ahead (a later peak, a later crash or later holder counts never fire a rule earlier; every day's rules equal the rules on data cut at that day), the what-if arithmetic, the summary counting of both sides, and "couldn't check".
 
 ### Clear dead tokens
+
+*Drop the dead tail.* A gecko sheds its tail to get away and lives on without it. This lets you drop your dead tokens and get back the SOL they were holding.
 
 - **What is offered:** token accounts whose whole balance is worth under $0.01 by CoinGecko's on-chain price (balance x price), and empty accounts ($0). Tokens CoinGecko has no price for are listed as "value unknown, not included" and are never offered. Frozen accounts, wrapped SOL, and accounts someone else may close are left out.
 - **The transaction:** built in the browser by `hindsight/web/burn.js` (no extra library). It contains only SPL Token / Token-2022 `BurnChecked` (the checked form of burn, which also confirms the mint's decimals) and `CloseAccount` instructions for the ticked accounts. The wallet signs and pays the network fee; the rent deposit goes back to the wallet. Nothing is transferred to us or anyone else, there are no other instructions, and there is no fee to us. At most 8 accounts per transaction (and under Solana's 1,232-byte limit); more are split, each approved separately.
